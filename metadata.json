@@ -1,0 +1,6 @@
+{
+  "name": "Super SOM",
+  "description": "Super SOM (Super Saad Osman Mughal — Saad Osman Mughal ka apna AI dost) is an all-in-one multilingual AI assistant for chat, live voice, coding, HD images, video, and music.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,95 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Outfit", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    font-family: var(--font-sans);
+    background-color: #060918;
+    color: #f1f5f9;
+    -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+    overflow-x: hidden;
+  }
+}
+
+/* Hardware acceleration for mobile zero-lag smoothness */
+* {
+  -webkit-transform: translateZ(0);
+  transform: translateZ(0);
+}
+
+/* Deep midnight indigo-blue ambient canvas */
+.fita-canvas {
+  background-color: #060918;
+  background-image:
+    radial-gradient(ellipse 70% 45% at 50% -10%, rgba(79, 70, 229, 0.16), transparent 70%),
+    radial-gradient(ellipse 45% 40% at 85% 15%, rgba(139, 92, 246, 0.10), transparent 65%),
+    radial-gradient(ellipse 50% 45% at 15% 85%, rgba(37, 99, 235, 0.08), transparent 70%);
+}
+
+/* Subtle Meta-inspired orbital spin */
+@keyframes fita-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes fita-spin-reverse {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+.fita-orb-spin {
+  animation: fita-spin 9s linear infinite;
+}
+
+.fita-orb-spin-fast {
+  animation: fita-spin 2.4s linear infinite;
+}
+
+.fita-orb-spin-reverse {
+  animation: fita-spin-reverse 6s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fita-orb-spin,
+  .fita-orb-spin-fast,
+  .fita-orb-spin-reverse {
+    animation: none;
+  }
+}
+
+/* Custom sleek dark scrollbar */
+.fita-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.fita-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.fita-scroll::-webkit-scrollbar-thumb {
+  background: rgba(129, 140, 248, 0.22);
+  border-radius: 9999px;
+}
+
+.fita-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(139, 92, 246, 0.4);
+}

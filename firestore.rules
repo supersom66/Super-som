@@ -1,0 +1,305 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'saadlalat444@gmail.com';
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'preferredLanguage', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'photoURL',
+          'preferredLanguage',
+          'plan',
+          'billingCycle',
+          'dailyMessageCount',
+          'dailyMessageDate',
+          'dailyImageCount',
+          'dailyImageDate',
+          'dailyCodeCount',
+          'dailyCodeDate',
+          'subscriptionRenewAt',
+          'cardLast4',
+          'paymentMethod',
+          'paymentMethodLabel',
+          'paymentCountry',
+          'paymentReference',
+          'paymentReceiver',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string && data.uid == userId && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 120))
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 512))
+        && data.preferredLanguage is string && data.preferredLanguage.size() >= 1 && data.preferredLanguage.size() <= 64
+        && (!('plan' in data) || (data.plan is string && (data.plan == 'free' || data.plan == 'pro')))
+        && (!('billingCycle' in data) || (data.billingCycle is string && (data.billingCycle == 'monthly' || data.billingCycle == 'yearly')))
+        && (!('dailyMessageCount' in data) || (data.dailyMessageCount is int && data.dailyMessageCount >= 0 && data.dailyMessageCount <= 10000))
+        && (!('dailyMessageDate' in data) || (data.dailyMessageDate is string && data.dailyMessageDate.size() <= 16))
+        && (!('dailyImageCount' in data) || (data.dailyImageCount is int && data.dailyImageCount >= 0 && data.dailyImageCount <= 10000))
+        && (!('dailyImageDate' in data) || (data.dailyImageDate is string && data.dailyImageDate.size() <= 16))
+        && (!('dailyCodeCount' in data) || (data.dailyCodeCount is int && data.dailyCodeCount >= 0 && data.dailyCodeCount <= 10000))
+        && (!('dailyCodeDate' in data) || (data.dailyCodeDate is string && data.dailyCodeDate.size() <= 16))
+        && (!('subscriptionRenewAt' in data) || (data.subscriptionRenewAt is string && data.subscriptionRenewAt.size() <= 40))
+        && (!('cardLast4' in data) || (data.cardLast4 is string && data.cardLast4.size() <= 4 && data.cardLast4.matches('^[0-9]{0,4}$')))
+        && (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod.size() >= 2 && data.paymentMethod.size() <= 40 && data.paymentMethod.matches('^[a-z0-9_\\-]+$')))
+        && (!('paymentMethodLabel' in data) || (data.paymentMethodLabel is string && data.paymentMethodLabel.size() <= 64))
+        && (!('paymentCountry' in data) || (data.paymentCountry is string && data.paymentCountry.size() <= 16 && data.paymentCountry.matches('^[A-Z0-9_]{0,16}$')))
+        && (!('paymentReference' in data) || (data.paymentReference is string && data.paymentReference.size() <= 80))
+        && (!('paymentReceiver' in data) || (data.paymentReceiver is string && data.paymentReceiver.size() <= 160))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentOrder(data, orderId) {
+      return data.keys().hasAll([
+          'orderId',
+          'ownerId',
+          'countryCode',
+          'billingCycle',
+          'methodId',
+          'methodLabel',
+          'amountLabel',
+          'transactionRef',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'orderId',
+          'ownerId',
+          'userEmail',
+          'userName',
+          'countryCode',
+          'billingCycle',
+          'methodId',
+          'methodLabel',
+          'amountLabel',
+          'transactionRef',
+          'hasScreenshot',
+          'screenshotProofId',
+          'screenshotMimeType',
+          'buyerNote',
+          'status',
+          'failureReason',
+          'verifiedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.orderId is string && data.orderId == orderId && isValidId(data.orderId)
+        && data.ownerId is string && isValidId(data.ownerId)
+        && (!('userEmail' in data) || (data.userEmail is string && data.userEmail.size() <= 160))
+        && (!('userName' in data) || (data.userName is string && data.userName.size() <= 120))
+        && data.countryCode is string && data.countryCode.size() >= 2 && data.countryCode.size() <= 16 && data.countryCode.matches('^[A-Z0-9_]{2,16}$')
+        && data.billingCycle is string && (data.billingCycle == 'monthly' || data.billingCycle == 'yearly')
+        && data.methodId is string && data.methodId.size() >= 2 && data.methodId.size() <= 40 && data.methodId.matches('^[a-z0-9_\\-]+$')
+        && data.methodLabel is string && data.methodLabel.size() >= 1 && data.methodLabel.size() <= 64
+        && data.amountLabel is string && data.amountLabel.size() >= 1 && data.amountLabel.size() <= 40
+        && data.transactionRef is string && data.transactionRef.size() >= 3 && data.transactionRef.size() <= 80
+        && (!('hasScreenshot' in data) || data.hasScreenshot is bool)
+        && (!('screenshotProofId' in data) || (data.screenshotProofId is string && data.screenshotProofId.size() <= 128 && data.screenshotProofId.matches('^[a-zA-Z0-9_.\\-]{0,128}$')))
+        && (!('screenshotMimeType' in data) || (data.screenshotMimeType is string && data.screenshotMimeType.size() <= 32))
+        && (!('buyerNote' in data) || (data.buyerNote is string && data.buyerNote.size() <= 240))
+        && data.status is string && (data.status == 'pending' || data.status == 'verified' || data.status == 'failed')
+        && (!('failureReason' in data) || (data.failureReason is string && data.failureReason.size() <= 240))
+        && (!('verifiedBy' in data) || (data.verifiedBy is string && data.verifiedBy.size() <= 160))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidConversation(data, userId) {
+      return data.keys().hasAll(['ownerId', 'title', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'title', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId && data.ownerId.size() <= 128
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSourcesList(sources) {
+      return sources is list
+        && sources.size() <= 6
+        && (
+          sources.size() == 0 ||
+          (
+            sources[0] is map &&
+            sources[0].keys().hasAll(['title', 'uri']) &&
+            sources[0].keys().hasOnly(['title', 'uri']) &&
+            sources[0].title is string && sources[0].title.size() <= 300 &&
+            sources[0].uri is string && sources[0].uri.size() <= 1024
+          )
+        );
+    }
+
+    function isValidChatMessage(data, userId, conversationId) {
+      return data.keys().hasAll(['ownerId', 'conversationId', 'role', 'text', 'hasImage', 'isError', 'seq', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'conversationId', 'role', 'text', 'hasImage', 'sources', 'isError', 'seq', 'createdAt'])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId && data.ownerId.size() <= 128
+        && data.conversationId is string && data.conversationId == conversationId && data.conversationId.size() <= 128
+        && data.role is string && (data.role == 'user' || data.role == 'model')
+        && data.text is string && data.text.size() <= 32000
+        && data.hasImage is bool
+        && (!('sources' in data) || isValidSourcesList(data.sources))
+        && data.isError is bool
+        && data.seq is int && data.seq >= 0 && data.seq <= 1000000
+        && data.createdAt is timestamp;
+    }
+
+    match /paymentOrders/{orderId} {
+      allow get: if isValidId(orderId) && (isAdmin() || (isVerifiedUser() && existing().ownerId == request.auth.uid));
+      allow list: if isAdmin() || (isVerifiedUser() && existing().ownerId == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(orderId)
+        && isValidPaymentOrder(incoming(), orderId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().status == 'pending'
+        && (!('failureReason' in incoming()) || incoming().failureReason == '')
+        && (!('verifiedBy' in incoming()) || incoming().verifiedBy == '')
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(orderId)
+        && isValidPaymentOrder(incoming(), orderId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().orderId == existing().orderId
+        && incoming().transactionRef == existing().transactionRef
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().status == 'pending'
+        && (incoming().status == 'verified' || incoming().status == 'failed')
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'failureReason', 'verifiedBy', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && (!('plan' in incoming()) || incoming().plan == 'free')
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'plan',
+              'billingCycle',
+              'subscriptionRenewAt',
+              'cardLast4',
+              'paymentMethod',
+              'paymentMethodLabel',
+              'paymentCountry',
+              'paymentReference',
+              'paymentReceiver',
+              'updatedAt'
+            ])
+          )
+          ||
+          (
+            isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'photoURL',
+              'preferredLanguage',
+              'dailyMessageCount',
+              'dailyMessageDate',
+              'dailyImageCount',
+              'dailyImageDate',
+              'dailyCodeCount',
+              'dailyCodeDate',
+              'updatedAt'
+            ])
+          )
+          ||
+          (
+            isOwner(userId)
+            && incoming().plan == 'free'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'plan',
+              'billingCycle',
+              'subscriptionRenewAt',
+              'cardLast4',
+              'paymentMethodLabel',
+              'paymentCountry',
+              'paymentReference',
+              'paymentReceiver',
+              'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /conversations/{conversationId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(conversationId);
+        allow list: if isOwner(userId) && isValidId(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(conversationId)
+          && isValidConversation(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(conversationId)
+          && isValidConversation(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(conversationId);
+
+        match /messages/{messageId} {
+          allow get: if isOwner(userId) && isValidId(userId) && isValidId(conversationId) && isValidId(messageId);
+          allow list: if isOwner(userId) && isValidId(userId) && isValidId(conversationId) && existing().ownerId == request.auth.uid;
+          allow create: if isOwner(userId)
+            && isValidId(userId)
+            && isValidId(conversationId)
+            && isValidId(messageId)
+            && isValidChatMessage(incoming(), userId, conversationId)
+            && incoming().createdAt == request.time
+            && exists(/databases/$(database)/documents/users/$(userId)/conversations/$(conversationId));
+          allow update: if false;
+          allow delete: if isOwner(userId) && isValidId(userId) && isValidId(conversationId) && isValidId(messageId);
+        }
+      }
+    }
+  }
+}

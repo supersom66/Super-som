@@ -1,14 +1,18 @@
 {
   "name": "Super SOM",
   "short_name": "Super SOM",
-  "description": "Super SOM is an all-in-one multilingual AI assistant.",
+  "description": "Super SOM is an all-in-one multilingual AI assistant for chat, live voice, coding, HD images, video, and music.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait-primary",
   "background_color": "#060918",
   "theme_color": "#6366f1",
-  "categories": ["productivity", "utilities", "ai"],
+  "categories": [
+    "productivity",
+    "utilities",
+    "ai"
+  ],
   "icons": [
     {
       "src": "./favicon.ico",

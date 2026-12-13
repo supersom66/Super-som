@@ -3770,6 +3770,16 @@ async function startServer() {
     });
   });
 
+  app.get('/manifest.json', (_req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'application/manifest+json');
+    const manifestPath = path.join(__dirname, 'manifest.json');
+    if (fs.existsSync(manifestPath)) {
+      res.sendFile(manifestPath);
+    } else {
+      res.status(404).send('Manifest not found');
+    }
+  });
+
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');

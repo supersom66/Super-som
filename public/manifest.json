@@ -1,0 +1,17 @@
+{
+  "name": "Super SOM — Super Saad Osman Mughal",
+  "short_name": "Super SOM",
+  "description": "Super SOM (Super Saad Osman Mughal, made by Saad Osman Mughal) is an all-in-one multilingual AI assistant.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#060918",
+  "theme_color": "#6366f1",
+  "icons": [
+    {
+      "src": "/favicon.ico",
+      "sizes": "64x64 32x32 24x24 16x16",
+      "type": "image/x-icon"
+    }
+  ]
+}

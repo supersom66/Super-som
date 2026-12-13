@@ -2,7 +2,6 @@ import { useState } from 'react';
 import {
   BookOpen,
   Code2,
-  Download,
   Image as ImageIcon,
   MessageSquare,
   Music,
@@ -16,6 +15,30 @@ interface LibraryStudioProps {
   onDeleteConversation: (id: string) => void;
 }
 
+function isMediaConversation(c: Conversation): boolean {
+  const t = c.title.toLowerCase();
+  if (/\b(image|song|music|track|video|art|poster|cover|album|gaana|gana)\b/.test(t)) {
+    return true;
+  }
+  return c.messages.some((m) => Boolean(m.songTrack || m.image));
+}
+
+function isSongConversation(c: Conversation): boolean {
+  const t = c.title.toLowerCase();
+  if (/\b(song|music|track|album|gaana|gana)\b/.test(t)) {
+    return true;
+  }
+  return c.messages.some((m) => Boolean(m.songTrack));
+}
+
+function isCodeConversation(c: Conversation): boolean {
+  const t = c.title.toLowerCase();
+  if (/\b(code|script|python|typescript|javascript|html|css|react|fix|debug|api|sql|bug)\b/.test(t)) {
+    return true;
+  }
+  return c.messages.some((m) => m.text.includes('```'));
+}
+
 export function LibraryStudio({
   conversations,
   onSelectConversation,
@@ -25,23 +48,8 @@ export function LibraryStudio({
 
   const filteredConversations = conversations.filter((c) => {
     if (filterTab === 'chats') return true;
-    if (filterTab === 'media') {
-      return (
-        c.title.toLowerCase().includes('image') ||
-        c.title.toLowerCase().includes('song') ||
-        c.title.toLowerCase().includes('video') ||
-        c.title.toLowerCase().includes('art')
-      );
-    }
-    if (filterTab === 'code') {
-      return (
-        c.title.toLowerCase().includes('code') ||
-        c.title.toLowerCase().includes('script') ||
-        c.title.toLowerCase().includes('python') ||
-        c.title.toLowerCase().includes('typescript') ||
-        c.title.toLowerCase().includes('fix')
-      );
-    }
+    if (filterTab === 'media') return isMediaConversation(c);
+    if (filterTab === 'code') return isCodeConversation(c);
     return true;
   });
 
@@ -62,7 +70,7 @@ export function LibraryStudio({
         </div>
 
         {/* Filter tabs */}
-        <div className="flex rounded-2xl bg-[#090F28] p-1.5 border border-indigo-400/20 max-w-md">
+        <div className="flex flex-wrap gap-1 rounded-2xl bg-[#090F28] p-1.5 border border-indigo-400/20 max-w-md">
           {(
             [
               { id: 'all', label: 'All Items' },
@@ -75,7 +83,7 @@ export function LibraryStudio({
               key={tab.id}
               type="button"
               onClick={() => setFilterTab(tab.id)}
-              className={`flex-1 rounded-xl py-2 text-xs font-medium transition-colors ${
+              className={`flex-1 rounded-xl px-2 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
                 filterTab === tab.id
                   ? 'bg-indigo-500/25 text-white shadow-xs'
                   : 'text-slate-400 hover:text-slate-200'
@@ -90,7 +98,9 @@ export function LibraryStudio({
         {filteredConversations.length === 0 ? (
           <div className="rounded-3xl border border-indigo-400/20 bg-[#0D132E]/80 p-8 text-center">
             <BookOpen className="mx-auto h-8 w-8 text-indigo-300/60 mb-2" />
-            <h3 className="font-semibold text-white text-base">Your library is fresh</h3>
+            <h3 className="font-semibold text-white text-base">
+              {filterTab === 'all' ? 'Your library is fresh' : 'No matching items yet'}
+            </h3>
             <p className="mt-1 text-xs text-slate-400 max-w-md mx-auto">
               Start chatting, generating songs, creating art, or writing code to build your personalized Super SOM library.
             </p>
@@ -104,12 +114,24 @@ export function LibraryStudio({
                 year: 'numeric',
               });
 
-              const isCode = conv.title.toLowerCase().includes('code');
-              const isMedia =
-                conv.title.toLowerCase().includes('image') ||
-                conv.title.toLowerCase().includes('song');
+              const isCode = isCodeConversation(conv);
+              const isSong = isSongConversation(conv);
+              const isMedia = isMediaConversation(conv);
 
-              const Icon = isCode ? Code2 : isMedia ? ImageIcon : MessageSquare;
+              const Icon = isSong
+                ? Music
+                : isMedia
+                  ? ImageIcon
+                  : isCode
+                    ? Code2
+                    : MessageSquare;
+              const categoryLabel = isSong
+                ? 'Song & Music'
+                : isMedia
+                  ? 'Media Session'
+                  : isCode
+                    ? 'Code Project'
+                    : 'Chat Session';
 
               return (
                 <div
@@ -120,7 +142,7 @@ export function LibraryStudio({
                     <div className="flex items-center justify-between gap-2 mb-2">
                       <div className="flex items-center gap-2 text-xs font-medium text-indigo-300">
                         <Icon className="h-4 w-4" />
-                        <span>{isCode ? 'Code Project' : isMedia ? 'Media Session' : 'Chat Session'}</span>
+                        <span>{categoryLabel}</span>
                       </div>
                       <span className="text-[11px] text-slate-500">{dateStr}</span>
                     </div>
@@ -130,7 +152,7 @@ export function LibraryStudio({
                     </h3>
 
                     <p className="mt-1 text-xs text-slate-400 line-clamp-2">
-                      {conv.messages[0]?.text || 'No preview available'}
+                      {conv.messages[0]?.text || 'Tap to open and continue in Super SOM'}
                     </p>
                   </div>
 

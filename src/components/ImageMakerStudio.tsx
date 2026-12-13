@@ -13,6 +13,7 @@ import {
   Upload,
   Wand2,
 } from 'lucide-react';
+import { auth } from '../firebase';
 import {
   createSvgDataUrl,
   renderEditedPhotoDataUrl,
@@ -246,9 +247,14 @@ export function ImageMakerStudio({
     setIsGenerating(true);
 
     try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (auth.currentUser) {
+        const idToken = await auth.currentUser.getIdToken();
+        headers.Authorization = `Bearer ${idToken}`;
+      }
       const res = await fetch('/api/image/create', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           prompt: prompt.trim(),
           style,
@@ -376,9 +382,14 @@ export function ImageMakerStudio({
     setIsEditing(true);
 
     try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (auth.currentUser) {
+        const idToken = await auth.currentUser.getIdToken();
+        headers.Authorization = `Bearer ${idToken}`;
+      }
       const res = await fetch('/api/image/edit', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           imageBase64: sourceImage.base64,
           mimeType: sourceImage.mimeType,

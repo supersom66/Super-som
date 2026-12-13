@@ -143,13 +143,6 @@ export function SubscriptionModal({
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [paymentFailedMsg, setPaymentFailedMsg] = useState<string | null>(null);
   const [pendingNotice, setPendingNotice] = useState<PaymentOrder | null>(null);
-  const [paymentReceipt, setPaymentReceipt] = useState<{
-    methodLabel: string;
-    countryName: string;
-    referenceId: string;
-    amount: string;
-    date: string;
-  } | null>(null);
 
   useEffect(() => {
     return () => {
@@ -415,8 +408,6 @@ export function SubscriptionModal({
       ? 'Next year'
       : 'Next month';
 
-  const freePriceDisplay = pricing.currency === 'PKR' ? '0 PKR' : '$0';
-
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-[#030510]/85 p-3 backdrop-blur-md sm:p-4"
@@ -430,7 +421,7 @@ export function SubscriptionModal({
           <div>
             <div className="flex items-center gap-2 text-xs font-semibold text-amber-300">
               <Sparkles className="h-4 w-4" />
-              <span>Super SOM · Receiver: Talha (Pakistan)</span>
+              <span>Super SOM · Receiver: Talha (JazzCash)</span>
             </div>
             <h2
               id="som-pro-title"
@@ -459,8 +450,23 @@ export function SubscriptionModal({
         <div className="mt-5 flex flex-col gap-3 rounded-2xl border border-indigo-400/15 bg-[#0E1433]/85 px-4 py-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-wrap items-center gap-2.5">
             <Globe className="h-4 w-4 shrink-0 text-emerald-400" />
+            <label htmlFor="sub-country-select" className="text-xs font-semibold text-slate-300">
+              Country:
+            </label>
+            <select
+              id="sub-country-select"
+              value={countryCode}
+              onChange={(e) => onChangeCountry(e.target.value)}
+              className="h-8 max-w-full min-w-0 rounded-lg border border-indigo-400/25 bg-[#080C22] px-2.5 text-xs font-semibold text-white focus:border-indigo-400/60 focus:outline-none"
+            >
+              {countrySelectOptions.map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
             <span className="text-xs font-semibold text-white">
-              Country: Pakistan (PKR) · Receiver: <strong className="text-amber-300">Talha (JazzCash)</strong>
+              ({pricing.currency}) · Receiver: <strong className="text-amber-300">Talha (JazzCash)</strong>
             </span>
           </div>
 
@@ -471,8 +477,7 @@ export function SubscriptionModal({
         </div>
 
         {/* Clear Price + Free vs Paid Breakdown */}
-        {!paymentReceipt && (
-          <div className="mt-4 rounded-2xl border border-indigo-400/20 bg-[#0D1330]/90 p-4">
+        <div className="mt-4 rounded-2xl border border-indigo-400/20 bg-[#0D1330]/90 p-4">
             <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-indigo-400/15 pb-3">
               <div className="text-sm font-semibold text-white">
                 Super SOM Pro Price &amp; Feature Rules
@@ -508,11 +513,10 @@ export function SubscriptionModal({
                 <div className="mt-0.5 text-sm font-bold text-violet-200">Paid (Pro)</div>
               </div>
             </div>
-          </div>
-        )}
+        </div>
 
         {/* Billing cycle picker */}
-        {currentPlan !== 'pro' && !paymentReceipt && (
+        {currentPlan !== 'pro' && (
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
             <div className="text-xs text-slate-300">
               Select billing cycle for <strong className="text-white">Talha&apos;s JazzCash</strong>
@@ -586,7 +590,7 @@ export function SubscriptionModal({
         )}
 
         {/* LATEST USER ORDER STATUS */}
-        {!paymentReceipt && currentPlan !== 'pro' && latestOrder && !pendingNotice && (
+        {currentPlan !== 'pro' && latestOrder && !pendingNotice && (
           <div
             className={`mt-4 flex items-start gap-2.5 rounded-2xl border px-4 py-3 text-xs ${
               latestOrder.status === 'failed'
@@ -618,38 +622,8 @@ export function SubscriptionModal({
           </div>
         )}
 
-        {/* PAYMENT SUCCESS RECEIPT */}
-        {paymentReceipt && (
-          <div className="mt-6 space-y-5 rounded-2xl border border-emerald-400/30 bg-gradient-to-b from-[#0B251B] to-[#0A1629] p-6 text-center">
-            <div className="inline-flex h-16 w-16 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-400 ring-8 ring-emerald-500/10">
-              <CheckCircle2 className="h-10 w-10" />
-            </div>
-
-            <div>
-              <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/20 px-3 py-1 text-xs font-bold text-emerald-300">
-                Approved by Admin Talha
-              </div>
-              <h3 className="mt-2 font-display text-2xl font-bold text-white">
-                Welcome to Super SOM Pro!
-              </h3>
-              <p className="mt-1 text-sm text-slate-300">
-                Payment verified and approved. All Pro features are now unlocked.
-              </p>
-            </div>
-
-            <button
-              type="button"
-              onClick={onClose}
-              className="inline-flex h-12 items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-600 via-teal-600 to-indigo-600 px-8 text-sm font-bold text-white shadow-lg shadow-emerald-950/60 hover:opacity-95"
-            >
-              <Sparkles className="h-4 w-4" />
-              <span>Start Using Super SOM Pro Now</span>
-            </button>
-          </div>
-        )}
-
         {/* ACTIVE PLAN MANAGEMENT */}
-        {!paymentReceipt && currentPlan === 'pro' && (
+        {currentPlan === 'pro' && (
           <div className="mt-6 space-y-4 rounded-2xl border border-indigo-400/20 bg-[#0F1536]/80 p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -707,7 +681,7 @@ export function SubscriptionModal({
         )}
 
         {/* 1 BIG PAY BUTTON (Super easy, 10 seconds, amount pre-filled, receiver Talha) */}
-        {!paymentReceipt && currentPlan !== 'pro' && step === 'pay' && (
+        {currentPlan !== 'pro' && step === 'pay' && (
           <form
             onSubmit={handleHiddenPayLaunch}
             className="mt-6 space-y-5 rounded-3xl border border-amber-400/40 bg-gradient-to-br from-[#121A3B] to-[#1E1742] p-6 shadow-xl sm:p-8"
@@ -778,7 +752,7 @@ export function SubscriptionModal({
         )}
 
         {/* UPLOAD SCREENSHOT TO ADMIN TALHA */}
-        {!paymentReceipt && currentPlan !== 'pro' && step === 'screenshot' && (
+        {currentPlan !== 'pro' && step === 'screenshot' && (
           <div className="mt-6 space-y-5 rounded-3xl border border-indigo-400/25 bg-[#0E1433]/95 p-6 sm:p-8">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-indigo-400/15 pb-4">
               <div>

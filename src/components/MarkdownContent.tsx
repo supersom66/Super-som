@@ -98,16 +98,37 @@ export function MarkdownContent({ content }: MarkdownContentProps) {
           strong: ({ children }) => (
             <strong className="font-semibold text-white">{children}</strong>
           ),
-          a: ({ href, children }) => (
-            <a
-              href={href}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-indigo-300 underline decoration-indigo-400/50 underline-offset-3 transition-colors hover:text-indigo-200 hover:decoration-indigo-300"
-            >
-              {children}
-            </a>
-          ),
+          a: ({ href, children }) => {
+            const safeHref = (() => {
+              if (!href) return null;
+              try {
+                const parsed = new URL(href.trim(), 'https://supersom.invalid');
+                if (
+                  parsed.protocol === 'https:' ||
+                  parsed.protocol === 'http:' ||
+                  parsed.protocol === 'mailto:'
+                ) {
+                  return href.trim();
+                }
+              } catch {
+                // Invalid URL
+              }
+              return null;
+            })();
+            if (!safeHref) {
+              return <span className="text-slate-300">{children}</span>;
+            }
+            return (
+              <a
+                href={safeHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-indigo-300 underline decoration-indigo-400/50 underline-offset-3 transition-colors hover:text-indigo-200 hover:decoration-indigo-300"
+              >
+                {children}
+              </a>
+            );
+          },
           blockquote: ({ children }) => (
             <blockquote className="my-3 rounded-xl border border-indigo-400/20 bg-[#0D1330]/75 px-4 py-3 text-slate-200">
               {children}

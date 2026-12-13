@@ -1,8 +1,31 @@
-import { SUPPORTED_LANGUAGES, type FitaVoiceName } from '../types/chat';
+import { auth } from '../firebase';
+import {
+  detectLanguageFromText,
+  findLanguageOption,
+  resolveVoiceForLanguageAndGender,
+  type FitaVoiceName,
+  type VoiceGender,
+} from '../types/chat';
 
 let activeAudio: HTMLAudioElement | null = null;
 let activeObjectUrl: string | null = null;
 let activeRequestController: AbortController | null = null;
+
+function getConfiguredSpeechRate(): number {
+  try {
+    const raw = localStorage.getItem('supersom_ai_user_settings_v1');
+    if (raw) {
+      const parsed = JSON.parse(raw) as { speechRate?: string | number };
+      const rate = Number(parsed.speechRate);
+      if (Number.isFinite(rate) && rate >= 0.5 && rate <= 2.0) {
+        return rate;
+      }
+    }
+  } catch {
+    // Fallback to default rate
+  }
+  return 1.0;
+}
 
 export function stopSpeaking() {
   activeRequestController?.abort();
@@ -31,9 +54,32 @@ function cleanTextForSpeech(text: string): string {
     .trim();
 }
 
+function pickBrowserVoice(
+  voices: SpeechSynthesisVoice[],
+  langCode: string,
+  gender: VoiceGender
+): SpeechSynthesisVoice | undefined {
+  const shortLang = langCode.split('-')[0].toLowerCase();
+  const langMatches = voices.filter((v) =>
+    v.lang.toLowerCase().startsWith(shortLang)
+  );
+  const pool = langMatches.length > 0 ? langMatches : voices;
+
+  const femaleHints =
+    /female|woman|girl|lekha|kalpana|heera|swara|neerja|uzma|sara|salma|laila|fatima|noor|maryam|darya|parisa|emel|yelda|amélie|amelie|hortense|celine|monica|paulina|helena|sabina|hedda|elsa|alice|luciana|francisca|irina|milena|ting-ting|tingting|meijia|kyoko|haruka|yuna|sora|seoyeon|damayanti|yasmin|kanya|linh|mai|samantha|zira|karen|victoria|aria|jenny|natasha|veena|tessa|moira/i;
+  const maleHints =
+    /male|man|boy|ravi|hemant|madhur|prabhat|asad|salman|tarik|maged|hamid|reza|cem|tolga|thomas|henri|jorge|diego|stefan|martin|luca|ricardo|felipe|dmitri|yuri|yunxi|otoya|ichiro|hyun|arman|farid|ahmad|ali|david|mark|daniel|george|guy|ryan|alex|fred/i;
+
+  const matched = pool.find((v) =>
+    gender === 'female' ? femaleHints.test(v.name) : maleHints.test(v.name)
+  );
+  return matched || pool[0];
+}
+
 function speakWithBrowserSynthesis(
   text: string,
   languagePreference: string,
+  voiceGender: VoiceGender = 'male',
   onStart?: () => void,
   onEnd?: () => void
 ): boolean {
@@ -47,12 +93,23 @@ function speakWithBrowserSynthesis(
   synth.cancel();
 
   const utterance = new SpeechSynthesisUtterance(clean);
-  const selected = SUPPORTED_LANGUAGES.find(
-    (l) => l.label === languagePreference
-  );
-  if (selected && selected.label !== 'Auto-detect') {
-    utterance.lang = selected.speechCode;
+  const selected = findLanguageOption(languagePreference);
+  const detectedLangCode =
+    selected && selected.label !== 'Auto-detect'
+      ? selected.speechCode
+      : findLanguageOption(detectLanguageFromText(clean))?.speechCode || 'en-US';
+
+  utterance.lang = detectedLangCode;
+  const availableVoices = synth.getVoices();
+  if (availableVoices.length > 0) {
+    const matchedVoice = pickBrowserVoice(availableVoices, detectedLangCode, voiceGender);
+    if (matchedVoice) {
+      utterance.voice = matchedVoice;
+    }
   }
+  utterance.pitch = voiceGender === 'female' ? 1.1 : 0.9;
+  utterance.rate = getConfiguredSpeechRate();
+
   utterance.onstart = () => onStart?.();
   utterance.onend = () => onEnd?.();
   utterance.onerror = () => onEnd?.();
@@ -67,6 +124,7 @@ export async function speakWithFita(
   languagePreference: string,
   callbacks?: {
     voiceName?: FitaVoiceName;
+    voiceGender?: VoiceGender;
     onStart?: () => void;
     onEnd?: () => void;
   }
@@ -82,15 +140,28 @@ export async function speakWithFita(
   activeRequestController = controller;
   callbacks?.onStart?.();
 
+  const gender: VoiceGender = callbacks?.voiceGender || 'male';
+  const resolvedVoice =
+    callbacks?.voiceName ||
+    resolveVoiceForLanguageAndGender(languagePreference, gender, clean);
+  const speechRate = getConfiguredSpeechRate();
+
   try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (auth.currentUser) {
+      const idToken = await auth.currentUser.getIdToken();
+      headers.Authorization = `Bearer ${idToken}`;
+    }
+
     const res = await fetch('/api/tts', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       signal: controller.signal,
       body: JSON.stringify({
         text: clean,
         languagePreference,
-        voiceName: callbacks?.voiceName || 'Kore',
+        voiceGender: gender,
+        voiceName: resolvedVoice,
       }),
     });
 
@@ -118,6 +189,7 @@ export async function speakWithFita(
     activeObjectUrl = url;
 
     const audio = new Audio(url);
+    audio.playbackRate = speechRate;
     activeAudio = audio;
 
     audio.onended = () => {
@@ -137,6 +209,7 @@ export async function speakWithFita(
       speakWithBrowserSynthesis(
         clean,
         languagePreference,
+        gender,
         undefined,
         callbacks?.onEnd
       );
@@ -151,6 +224,7 @@ export async function speakWithFita(
     const fellBack = speakWithBrowserSynthesis(
       clean,
       languagePreference,
+      gender,
       undefined,
       callbacks?.onEnd
     );

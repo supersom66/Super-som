@@ -45,7 +45,7 @@ export function PrivacyPolicyModal({ isOpen, onClose }: PrivacyPolicyModalProps)
           <div>
             <h3 className="font-semibold text-white">1. Introduction & Commitment</h3>
             <p className="mt-1 text-xs text-slate-400">
-              Welcome to Super SOM (Super Saad Osman Mughal — Saad Osman Mughal ka apna AI dost). We take your privacy and data security with the utmost seriousness. This Privacy Policy outlines how your personal data, chat history, voice interactions, and creative outputs are handled, secured, and protected.
+              Welcome to Super SOM (Super Saad Osman Mughal). We take your privacy and data security with the utmost seriousness. This Privacy Policy outlines how your personal data, chat history, voice interactions, and creative outputs are handled, secured, and protected.
             </p>
           </div>
 

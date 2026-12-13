@@ -54,7 +54,7 @@ export function AboutModal({
               Super SOM v1.0
             </h3>
             <p className="mt-1 text-xs text-indigo-200 font-medium">
-              Made By: Saad Osman Mughal · Saad Osman Mughal ka apna AI dost
+              Made By: Saad Osman Mughal
             </p>
           </div>
 
@@ -71,7 +71,7 @@ export function AboutModal({
 
           <div className="space-y-2 text-xs text-slate-400 leading-relaxed">
             <p>
-              Super SOM (Super Saad Osman Mughal — Saad Osman Mughal ka apna AI dost) is the ultimate all-in-one multilingual AI assistant, featuring real working two-way live voice chat, multilingual translation, AI coding helper, HD image studio, video maker, and universal music composer.
+              Super SOM (Super Saad Osman Mughal) is the ultimate all-in-one multilingual AI assistant, featuring real working two-way live voice chat, multilingual translation, AI coding helper, HD image studio, video maker, and universal music composer.
             </p>
           </div>
 

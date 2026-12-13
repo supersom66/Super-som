@@ -13,6 +13,7 @@ import {
   Inbox,
   Info,
   LogOut,
+  MessageCircle,
   MessageSquare,
   Music,
   PanelLeftClose,
@@ -28,10 +29,14 @@ import { FitaOrb } from './FitaOrb';
 import type { RegionalPricing } from '../lib/pricing';
 import {
   FREE_DAILY_CODE_LIMIT,
+  QUICK_VOICE_LANGUAGES,
   SUPPORTED_LANGUAGES,
+  getLanguageVoiceLabel,
   type BillingCycle,
   type Conversation,
+  type FitaVoiceName,
   type PlanTier,
+  type VoiceGender,
   type WorkspaceMode,
 } from '../types/chat';
 
@@ -41,6 +46,8 @@ interface SidebarProps {
   activeId: string | null;
   isOpen: boolean;
   languagePreference: string;
+  voiceGender: VoiceGender;
+  voiceName: FitaVoiceName;
   workspaceMode: WorkspaceMode;
   plan: PlanTier;
   billingCycle: BillingCycle;
@@ -48,12 +55,14 @@ interface SidebarProps {
   dailyCodeCount: number;
   isOwnerAdmin?: boolean;
   pendingOrdersCount?: number;
+  supportUnreadCount?: number;
   onSelectMode: (mode: WorkspaceMode) => void;
   onOpenSubscription: (reason?: string) => void;
   onSelectConversation: (id: string) => void;
   onNewChat: () => void;
   onDeleteConversation: (id: string) => void;
   onChangeLanguage: (language: string) => void;
+  onChangeVoiceGender: (gender: VoiceGender) => void;
   onSignOut: () => void;
   onOpenPrivacyPolicy: () => void;
   onOpenAbout: () => void;
@@ -92,6 +101,8 @@ export function Sidebar({
   activeId,
   isOpen,
   languagePreference,
+  voiceGender,
+  voiceName,
   workspaceMode,
   plan,
   billingCycle,
@@ -99,12 +110,14 @@ export function Sidebar({
   dailyCodeCount,
   isOwnerAdmin = false,
   pendingOrdersCount = 0,
+  supportUnreadCount = 0,
   onSelectMode,
   onOpenSubscription,
   onSelectConversation,
   onNewChat,
   onDeleteConversation,
   onChangeLanguage,
+  onChangeVoiceGender,
   onSignOut,
   onOpenPrivacyPolicy,
   onOpenAbout,
@@ -178,15 +191,6 @@ export function Sidebar({
           </button>
 
           <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              aria-label="Open settings"
-              title="Settings"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-indigo-500/15 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
-            >
-              <Settings className="h-4 w-4" />
-            </button>
             <button
               type="button"
               onClick={onCloseMobile}
@@ -402,6 +406,33 @@ export function Sidebar({
               </span>
             </button>
 
+            <button
+              type="button"
+              onClick={() => {
+                onSelectMode('support');
+                if (window.innerWidth < 1024) onCloseMobile();
+              }}
+              className={`flex h-9 w-full items-center justify-between rounded-xl px-2.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                workspaceMode === 'support'
+                  ? 'bg-[#00a884]/25 text-white'
+                  : 'text-emerald-200/90 hover:bg-[#00a884]/12 hover:text-white'
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                <MessageCircle className="h-4 w-4 shrink-0 text-[#25d366]" />
+                <span>Admin Support Chat</span>
+              </span>
+              {supportUnreadCount > 0 ? (
+                <span className="rounded-full bg-[#00a884] px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums text-[#111b21]">
+                  {supportUnreadCount}
+                </span>
+              ) : (
+                <span className="font-mono text-[10px] font-semibold text-[#25d366]">
+                  Live
+                </span>
+              )}
+            </button>
+
             {isOwnerAdmin && (
               <button
                 type="button"
@@ -602,23 +633,79 @@ export function Sidebar({
             )}
           </div>
 
-          <div className="flex items-center gap-2">
-            <Globe className="h-3.5 w-3.5 shrink-0 text-indigo-300" />
-            <select
-              id="fita-language-select"
-              aria-label="Reply language"
-              value={languagePreference}
-              onChange={(e) => onChangeLanguage(e.target.value)}
-              className="h-8.5 w-full rounded-xl border border-indigo-400/20 bg-[#0E1433] px-2.5 text-xs text-slate-100 transition-colors focus:border-indigo-400/50 focus:outline-none"
-            >
-              {SUPPORTED_LANGUAGES.map((lang) => (
-                <option key={lang.label} value={lang.label}>
-                  {lang.label === 'Auto-detect'
-                    ? 'Auto-detect (All languages)'
-                    : `${lang.label} — ${lang.nativeName}`}
-                </option>
-              ))}
-            </select>
+          <div className="space-y-1.5 rounded-2xl border border-indigo-400/15 bg-[#0A0F29] p-2">
+            <div className="grid grid-cols-3 gap-1">
+              {QUICK_VOICE_LANGUAGES.map((lang) => {
+                const active = languagePreference === lang;
+                return (
+                  <button
+                    key={lang}
+                    type="button"
+                    onClick={() => onChangeLanguage(lang)}
+                    className={`h-7 rounded-lg text-[11px] font-semibold transition-colors ${
+                      active
+                        ? 'bg-indigo-600 text-white shadow-sm'
+                        : 'bg-[#10173B] text-slate-300 hover:bg-indigo-500/20 hover:text-white'
+                    }`}
+                  >
+                    {lang}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="grid grid-cols-2 gap-1">
+              <button
+                type="button"
+                onClick={() => onChangeVoiceGender('male')}
+                aria-pressed={voiceGender === 'male'}
+                className={`h-7 rounded-lg text-[11px] font-semibold transition-colors ${
+                  voiceGender === 'male'
+                    ? 'border border-sky-400/50 bg-sky-500/25 text-sky-100'
+                    : 'border border-indigo-400/10 bg-[#10173B] text-slate-300 hover:text-white'
+                }`}
+              >
+                Male Voice
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeVoiceGender('female')}
+                aria-pressed={voiceGender === 'female'}
+                className={`h-7 rounded-lg text-[11px] font-semibold transition-colors ${
+                  voiceGender === 'female'
+                    ? 'border border-violet-400/50 bg-violet-500/25 text-violet-100'
+                    : 'border border-indigo-400/10 bg-[#10173B] text-slate-300 hover:text-white'
+                }`}
+              >
+                Female Voice
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2 pt-0.5">
+              <Globe className="h-3.5 w-3.5 shrink-0 text-indigo-300" />
+              <select
+                id="fita-language-select"
+                aria-label="Reply language"
+                value={languagePreference}
+                onChange={(e) => onChangeLanguage(e.target.value)}
+                className="h-8 w-full rounded-xl border border-indigo-400/20 bg-[#0E1433] px-2 text-xs text-slate-100 transition-colors focus:border-indigo-400/50 focus:outline-none"
+              >
+                {SUPPORTED_LANGUAGES.map((lang) => (
+                  <option key={lang.label} value={lang.label}>
+                    {lang.label === 'Auto-detect'
+                      ? 'Auto-detect (All languages)'
+                      : `${lang.label} — ${lang.nativeName}`}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="truncate px-0.5 text-[10px] text-slate-400">
+              Active:{' '}
+              <span className="font-medium text-indigo-200">
+                {getLanguageVoiceLabel(languagePreference, voiceGender)} ({voiceName})
+              </span>
+            </div>
           </div>
 
           <div className="flex gap-1.5">

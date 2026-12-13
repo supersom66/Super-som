@@ -162,18 +162,202 @@ service cloud.firestore {
         );
     }
 
+    function isValidSongScore(score) {
+      return score is map
+        && score.keys().hasAll(['bpm', 'instrumentLead', 'drumStyle', 'chords', 'melody', 'bassline'])
+        && score.keys().hasOnly(['bpm', 'instrumentLead', 'drumStyle', 'chords', 'melody', 'bassline'])
+        && score.bpm is int && score.bpm >= 40 && score.bpm <= 240
+        && score.instrumentLead is string && score.instrumentLead.size() <= 32
+        && score.drumStyle is string && score.drumStyle.size() <= 32
+        && score.chords is list && score.chords.size() <= 16
+        && score.melody is list && score.melody.size() <= 64
+        && score.bassline is list && score.bassline.size() <= 64;
+    }
+
+    function isValidSongTrack(st) {
+      return st is map
+        && st.keys().hasAll(['status', 'title', 'mood', 'lyrics', 'durationSeconds'])
+        && st.keys().hasOnly([
+          'status',
+          'title',
+          'subtitle',
+          'mood',
+          'genre',
+          'language',
+          'lyrics',
+          'durationSeconds',
+          'voiceName',
+          'score'
+        ])
+        && st.status is string && st.status == 'ready'
+        && st.title is string && st.title.size() <= 160
+        && (!('subtitle' in st) || (st.subtitle is string && st.subtitle.size() <= 160))
+        && st.mood is string && st.mood.size() <= 48
+        && (!('genre' in st) || (st.genre is string && st.genre.size() <= 64))
+        && (!('language' in st) || (st.language is string && st.language.size() <= 48))
+        && st.lyrics is string && st.lyrics.size() <= 8000
+        && st.durationSeconds is int && st.durationSeconds >= 10 && st.durationSeconds <= 240
+        && (!('voiceName' in st) || (st.voiceName is string && st.voiceName.size() <= 32))
+        && (!('score' in st) || isValidSongScore(st.score));
+    }
+
     function isValidChatMessage(data, userId, conversationId) {
       return data.keys().hasAll(['ownerId', 'conversationId', 'role', 'text', 'hasImage', 'isError', 'seq', 'createdAt'])
-        && data.keys().hasOnly(['ownerId', 'conversationId', 'role', 'text', 'hasImage', 'sources', 'isError', 'seq', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'conversationId', 'role', 'text', 'hasImage', 'sources', 'songTrack', 'isError', 'seq', 'createdAt'])
         && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId && data.ownerId.size() <= 128
         && data.conversationId is string && data.conversationId == conversationId && data.conversationId.size() <= 128
         && data.role is string && (data.role == 'user' || data.role == 'model')
         && data.text is string && data.text.size() <= 32000
         && data.hasImage is bool
         && (!('sources' in data) || isValidSourcesList(data.sources))
+        && (!('songTrack' in data) || isValidSongTrack(data.songTrack))
         && data.isError is bool
         && data.seq is int && data.seq >= 0 && data.seq <= 1000000
         && data.createdAt is timestamp;
+    }
+
+    function isValidSupportReply(reply) {
+      return reply is map
+        && reply.keys().hasAll(['messageId', 'senderName', 'senderRole', 'kind', 'previewText'])
+        && reply.keys().hasOnly(['messageId', 'senderName', 'senderRole', 'kind', 'previewText'])
+        && isValidId(reply.messageId)
+        && reply.senderName is string && reply.senderName.size() <= 120
+        && reply.senderRole is string && (reply.senderRole == 'user' || reply.senderRole == 'admin')
+        && reply.kind is string && (reply.kind == 'text' || reply.kind == 'image' || reply.kind == 'video' || reply.kind == 'voice' || reply.kind == 'document' || reply.kind == 'sticker')
+        && reply.previewText is string && reply.previewText.size() <= 240;
+    }
+
+    function isValidSupportThread(data, threadId) {
+      return data.keys().hasAll([
+          'threadId',
+          'userId',
+          'userName',
+          'userEmail',
+          'userPhotoURL',
+          'lastMessagePreview',
+          'lastMessageType',
+          'lastMessageAt',
+          'lastSenderRole',
+          'userUnreadCount',
+          'adminUnreadCount',
+          'userOnline',
+          'userLastActiveAt',
+          'userTyping',
+          'adminOnline',
+          'adminLastActiveAt',
+          'adminTyping',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'threadId',
+          'userId',
+          'userName',
+          'userEmail',
+          'userPhotoURL',
+          'lastMessagePreview',
+          'lastMessageType',
+          'lastMessageAt',
+          'lastSenderRole',
+          'userUnreadCount',
+          'adminUnreadCount',
+          'userOnline',
+          'userLastActiveAt',
+          'userTyping',
+          'adminOnline',
+          'adminLastActiveAt',
+          'adminTyping',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.threadId is string && data.threadId == threadId && isValidId(data.threadId)
+        && data.userId is string && data.userId == threadId && isValidId(data.userId)
+        && data.userName is string && data.userName.size() <= 120
+        && data.userEmail is string && data.userEmail.size() <= 160
+        && data.userPhotoURL is string && data.userPhotoURL.size() <= 512
+        && data.lastMessagePreview is string && data.lastMessagePreview.size() <= 240
+        && data.lastMessageType is string && (
+          data.lastMessageType == 'text' ||
+          data.lastMessageType == 'image' ||
+          data.lastMessageType == 'video' ||
+          data.lastMessageType == 'voice' ||
+          data.lastMessageType == 'document' ||
+          data.lastMessageType == 'sticker' ||
+          data.lastMessageType == 'deleted'
+        )
+        && data.lastMessageAt is timestamp
+        && data.lastSenderRole is string && (data.lastSenderRole == '' || data.lastSenderRole == 'user' || data.lastSenderRole == 'admin')
+        && data.userUnreadCount is int && data.userUnreadCount >= 0 && data.userUnreadCount <= 10000
+        && data.adminUnreadCount is int && data.adminUnreadCount >= 0 && data.adminUnreadCount <= 10000
+        && data.userOnline is bool
+        && data.userLastActiveAt is timestamp
+        && data.userTyping is bool
+        && data.adminOnline is bool
+        && data.adminLastActiveAt is timestamp
+        && data.adminTyping is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSupportMessage(data, threadId, messageId) {
+      return data.keys().hasAll([
+          'messageId',
+          'threadId',
+          'senderId',
+          'senderRole',
+          'senderName',
+          'kind',
+          'text',
+          'status',
+          'deleted',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'messageId',
+          'threadId',
+          'senderId',
+          'senderRole',
+          'senderName',
+          'kind',
+          'text',
+          'mediaId',
+          'mediaMimeType',
+          'mediaName',
+          'mediaSize',
+          'voiceDurationSec',
+          'stickerId',
+          'replyTo',
+          'status',
+          'deleted',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.messageId is string && data.messageId == messageId && isValidId(data.messageId)
+        && data.threadId is string && data.threadId == threadId && isValidId(data.threadId)
+        && data.senderId is string && isValidId(data.senderId)
+        && data.senderRole is string && (data.senderRole == 'user' || data.senderRole == 'admin')
+        && data.senderName is string && data.senderName.size() <= 120
+        && data.kind is string && (
+          data.kind == 'text' ||
+          data.kind == 'image' ||
+          data.kind == 'video' ||
+          data.kind == 'voice' ||
+          data.kind == 'document' ||
+          data.kind == 'sticker'
+        )
+        && data.text is string && data.text.size() <= 8000
+        && (!('mediaId' in data) || (data.mediaId is string && data.mediaId.size() <= 160 && data.mediaId.matches('^[a-zA-Z0-9_.\\-]{0,160}$')))
+        && (!('mediaMimeType' in data) || (data.mediaMimeType is string && data.mediaMimeType.size() <= 120))
+        && (!('mediaName' in data) || (data.mediaName is string && data.mediaName.size() <= 180))
+        && (!('mediaSize' in data) || (data.mediaSize is int && data.mediaSize >= 0 && data.mediaSize <= 30000000))
+        && (!('voiceDurationSec' in data) || (data.voiceDurationSec is int && data.voiceDurationSec >= 0 && data.voiceDurationSec <= 3600))
+        && (!('stickerId' in data) || (data.stickerId is string && data.stickerId.size() <= 64 && data.stickerId.matches('^[a-zA-Z0-9_\\-]{0,64}$')))
+        && (!('replyTo' in data) || isValidSupportReply(data.replyTo))
+        && data.status is string && (data.status == 'sent' || data.status == 'delivered' || data.status == 'seen')
+        && data.deleted is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     match /paymentOrders/{orderId} {
@@ -200,6 +384,135 @@ service cloud.firestore {
         && (incoming().status == 'verified' || incoming().status == 'failed')
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'failureReason', 'verifiedBy', 'updatedAt']);
       allow delete: if false;
+    }
+
+    match /supportThreads/{threadId} {
+      allow get: if isValidId(threadId) && (isOwner(threadId) || isAdmin());
+      allow list: if isAdmin() || (isVerifiedUser() && existing().userId == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(threadId)
+        && isValidSupportThread(incoming(), threadId)
+        && (isOwner(threadId) || isAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().lastMessageAt == request.time
+        && incoming().userLastActiveAt == request.time
+        && incoming().adminLastActiveAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(threadId)
+        && isValidSupportThread(incoming(), threadId)
+        && incoming().threadId == existing().threadId
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'lastMessagePreview',
+              'lastMessageType',
+              'lastMessageAt',
+              'lastSenderRole',
+              'userUnreadCount',
+              'adminUnreadCount',
+              'adminOnline',
+              'adminLastActiveAt',
+              'adminTyping',
+              'updatedAt'
+            ])
+          )
+          ||
+          (
+            isOwner(threadId)
+            && incoming().userUnreadCount == 0
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'userName',
+              'userEmail',
+              'userPhotoURL',
+              'userUnreadCount',
+              'userOnline',
+              'userLastActiveAt',
+              'userTyping',
+              'updatedAt'
+            ])
+          )
+          ||
+          (
+            isOwner(threadId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'userName',
+              'userEmail',
+              'userPhotoURL',
+              'lastMessagePreview',
+              'lastMessageType',
+              'lastMessageAt',
+              'lastSenderRole',
+              'adminUnreadCount',
+              'userTyping',
+              'userOnline',
+              'userLastActiveAt',
+              'updatedAt'
+            ])
+          )
+        );
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow get: if isValidId(threadId) && isValidId(messageId) && (isOwner(threadId) || isAdmin());
+        allow list: if isValidId(threadId) && (isAdmin() || (isOwner(threadId) && existing().threadId == threadId));
+        allow create: if isVerifiedUser()
+          && isValidId(threadId)
+          && isValidId(messageId)
+          && isValidSupportMessage(incoming(), threadId, messageId)
+          && incoming().senderId == request.auth.uid
+          && ((isAdmin() && incoming().senderRole == 'admin') || (isOwner(threadId) && incoming().senderRole == 'user'))
+          && incoming().status == 'sent'
+          && incoming().deleted == false
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/supportThreads/$(threadId));
+        allow update: if isVerifiedUser()
+          && isValidId(threadId)
+          && isValidId(messageId)
+          && isValidSupportMessage(incoming(), threadId, messageId)
+          && incoming().messageId == existing().messageId
+          && incoming().threadId == existing().threadId
+          && incoming().senderId == existing().senderId
+          && incoming().senderRole == existing().senderRole
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (
+              existing().deleted == false
+              && (
+                (existing().senderRole == 'user' && isAdmin()) ||
+                (existing().senderRole == 'admin' && isOwner(threadId))
+              )
+              && (
+                (existing().status == 'sent' && (incoming().status == 'delivered' || incoming().status == 'seen')) ||
+                (existing().status == 'delivered' && incoming().status == 'seen')
+              )
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            )
+            ||
+            (
+              existing().deleted == false
+              && (isAdmin() || (isOwner(threadId) && existing().senderId == request.auth.uid))
+              && incoming().deleted == true
+              && incoming().text == ''
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'deleted',
+                'text',
+                'mediaId',
+                'mediaName',
+                'mediaMimeType',
+                'stickerId',
+                'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isValidId(threadId) && isValidId(messageId) && (isAdmin() || (isOwner(threadId) && existing().senderId == request.auth.uid));
+      }
     }
 
     match /users/{userId} {

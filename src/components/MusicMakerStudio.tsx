@@ -12,12 +12,22 @@ import {
 } from 'lucide-react';
 import { auth } from '../firebase';
 import { synthesizeMusicToWav, type MusicScore } from '../lib/musicSynth';
-import type { PlanTier } from '../types/chat';
+import {
+  SUPPORTED_LANGUAGES,
+  getLanguageVoiceLabel,
+  type FitaVoiceName,
+  type PlanTier,
+  type VoiceGender,
+} from '../types/chat';
 
 interface MusicMakerStudioProps {
   languagePreference: string;
+  voiceGender: VoiceGender;
+  voiceName: FitaVoiceName;
   plan: PlanTier;
   proEntitlementToken?: string | null;
+  onChangeLanguage: (language: string) => void;
+  onChangeVoiceGender: (gender: VoiceGender) => void;
   onOpenSubscription: (reason?: string) => void;
 }
 
@@ -50,11 +60,12 @@ const VOCAL_STYLES = [
 
 const VOICES = [
   { id: 'Auto', label: 'Auto (Language-matched intelligent voice)' },
-  { id: 'Kore', label: 'Kore (Girl / Soft & Warm Female)' },
-  { id: 'Zephyr', label: 'Zephyr (Girl / Bright & Energetic Female)' },
-  { id: 'Fenrir', label: 'Fenrir (Boy / Crisp & Energetic Male)' },
-  { id: 'Puck', label: 'Puck / Child (Upbeat & Playful Young)' },
-  { id: 'Charon', label: 'Charon / Old (Deep, Wise & Calm Voice)' },
+  { id: 'Charon', label: 'Charon — Deep & Warm (Male)' },
+  { id: 'Aoede', label: 'Aoede — Warm & Graceful (Female)' },
+  { id: 'Puck', label: 'Puck — Expressive & Bright (Male)' },
+  { id: 'Leda', label: 'Leda — Sweet & Melodic (Female)' },
+  { id: 'Fenrir', label: 'Fenrir — Crisp & Energetic (Male)' },
+  { id: 'Kore', label: 'Kore — Clear & Smooth (Female)' },
 ];
 
 const MUSIC_DURATIONS = [
@@ -68,8 +79,12 @@ const FREE_LYRICS_CHAR_LIMIT = 450;
 
 export function MusicMakerStudio({
   languagePreference,
+  voiceGender,
+  voiceName,
   plan,
   proEntitlementToken,
+  onChangeLanguage,
+  onChangeVoiceGender,
   onOpenSubscription,
 }: MusicMakerStudioProps) {
   const [activeTab, setActiveTab] = useState<'sing' | 'compose'>('sing');
@@ -143,12 +158,12 @@ export function MusicMakerStudio({
 
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (durationSeconds > 30 && auth.currentUser) {
+      if (auth.currentUser) {
         const idToken = await auth.currentUser.getIdToken();
         headers.Authorization = `Bearer ${idToken}`;
-        if (proEntitlementToken) {
-          headers['x-pro-token'] = proEntitlementToken;
-        }
+      }
+      if (durationSeconds > 30 && proEntitlementToken) {
+        headers['x-pro-token'] = proEntitlementToken;
       }
       const res = await fetch('/api/music/compose', {
         method: 'POST',
@@ -217,12 +232,12 @@ export function MusicMakerStudio({
 
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if ((durationSeconds > 30 || songLyrics.trim().length > FREE_LYRICS_CHAR_LIMIT) && auth.currentUser) {
+      if (auth.currentUser) {
         const idToken = await auth.currentUser.getIdToken();
         headers.Authorization = `Bearer ${idToken}`;
-        if (proEntitlementToken) {
-          headers['x-pro-token'] = proEntitlementToken;
-        }
+      }
+      if ((durationSeconds > 30 || songLyrics.trim().length > FREE_LYRICS_CHAR_LIMIT) && proEntitlementToken) {
+        headers['x-pro-token'] = proEntitlementToken;
       }
       const res = await fetch('/api/music/sing', {
         method: 'POST',
@@ -232,7 +247,8 @@ export function MusicMakerStudio({
           lyrics: songLyrics.trim(),
           vocalStyle,
           languagePreference,
-          voiceName: selectedVoice,
+          voiceName: selectedVoice === 'Auto' ? voiceName : selectedVoice,
+          voiceGender,
           durationSeconds,
         }),
       });
@@ -416,6 +432,65 @@ export function MusicMakerStudio({
           </button>
         </div>
 
+        {/* Song Language & Voice Gender Controls */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-indigo-400/20 bg-[#0D132E]/90 px-4 py-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <label
+              htmlFor="studio-song-language"
+              className="text-xs font-semibold text-slate-300"
+            >
+              Song Language:
+            </label>
+            <select
+              id="studio-song-language"
+              value={languagePreference}
+              onChange={(e) => onChangeLanguage(e.target.value)}
+              className="h-9 max-w-full min-w-0 rounded-xl border border-indigo-400/25 bg-[#070B1E] px-3 text-xs font-medium text-slate-100 focus:border-indigo-400/55 focus:outline-none"
+            >
+              {SUPPORTED_LANGUAGES.map((lang) => (
+                <option key={lang.label} value={lang.label}>
+                  {lang.label === 'Auto-detect'
+                    ? 'Auto-detect (All Languages)'
+                    : `${lang.label} — ${lang.nativeName}`}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-semibold text-slate-300">Voice:</span>
+            <div className="inline-flex rounded-xl border border-indigo-400/20 bg-[#070B1E] p-0.5">
+              <button
+                type="button"
+                onClick={() => onChangeVoiceGender('male')}
+                aria-pressed={voiceGender === 'male'}
+                className={`h-8 rounded-lg px-3 text-xs font-semibold transition-colors ${
+                  voiceGender === 'male'
+                    ? 'bg-sky-600 text-white'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Male
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeVoiceGender('female')}
+                aria-pressed={voiceGender === 'female'}
+                className={`h-8 rounded-lg px-3 text-xs font-semibold transition-colors ${
+                  voiceGender === 'female'
+                    ? 'bg-violet-600 text-white'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Female
+              </button>
+            </div>
+            <span className="hidden text-[11px] font-mono text-indigo-300 sm:inline">
+              {getLanguageVoiceLabel(languagePreference, voiceGender)} ({voiceName})
+            </span>
+          </div>
+        </div>
+
         {/* Tab switcher */}
         <div className="flex rounded-2xl border border-indigo-400/20 bg-[#090F28] p-1.5">
           <button
@@ -475,7 +550,7 @@ export function MusicMakerStudio({
                     htmlFor="song-lyrics"
                     className="text-xs font-medium text-slate-300"
                   >
-                    Song Words / Lyrics (Any language: Urdu, English, Hindi, Arabic, Spanish){' '}
+                    Song Words / Lyrics ({languagePreference === 'Auto-detect' ? 'Any of 29+ languages' : languagePreference}){' '}
                     <span className="text-indigo-400">*</span>
                   </label>
                   <span
@@ -544,7 +619,7 @@ export function MusicMakerStudio({
                     htmlFor="voice-select"
                     className="mb-1.5 block text-xs font-medium text-slate-400"
                   >
-                    Singer Voice (Girl / Boy / Old / Child)
+                    Singer Voice ({getLanguageVoiceLabel(languagePreference, voiceGender)})
                   </label>
                   <select
                     id="voice-select"
@@ -552,7 +627,10 @@ export function MusicMakerStudio({
                     onChange={(e) => setSelectedVoice(e.target.value)}
                     className="h-10 w-full rounded-xl border border-indigo-400/20 bg-[#070B1E] px-3 text-sm text-slate-100 focus:border-indigo-400/55 focus:outline-none"
                   >
-                    {VOICES.map((v) => (
+                    <option value="Auto">
+                      Auto ({getLanguageVoiceLabel(languagePreference, voiceGender)} — {voiceName})
+                    </option>
+                    {VOICES.filter((v) => v.id !== 'Auto').map((v) => (
                       <option key={v.id} value={v.id}>
                         {v.label}
                       </option>

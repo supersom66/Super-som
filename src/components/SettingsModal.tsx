@@ -1,7 +1,6 @@
 import { useState, useEffect } from 'react';
 import type { User } from 'firebase/auth';
 import {
-  Bell,
   Clock,
   Database,
   Download,
@@ -19,13 +18,20 @@ import {
   X,
 } from 'lucide-react';
 import { FitaOrb } from './FitaOrb';
-import { FITA_VOICES, type FitaVoiceName, type PlanTier } from '../types/chat';
+import {
+  FITA_VOICES,
+  QUICK_VOICE_LANGUAGES,
+  SUPPORTED_LANGUAGES,
+  getLanguageVoiceLabel,
+  type FitaVoiceName,
+  type PlanTier,
+  type VoiceGender,
+} from '../types/chat';
 import { speakWithFita, stopSpeaking } from '../lib/speech';
 
 export type SettingsTab =
   | 'account'
   | 'voice'
-  | 'notifications'
   | 'safety'
   | 'security'
   | 'storage'
@@ -38,8 +44,13 @@ interface SettingsModalProps {
   user: User;
   plan: PlanTier;
   voiceName: FitaVoiceName;
+  voiceGender: VoiceGender;
+  voiceReplyEnabled: boolean;
   onChangeVoice: (voice: FitaVoiceName) => void;
+  onChangeVoiceGender: (gender: VoiceGender) => void;
+  onToggleVoiceReply: (enabled: boolean) => void;
   languagePreference: string;
+  onChangeLanguage: (language: string) => void;
   onOpenSubscription: () => void;
   onOpenPrivacyPolicy: () => void;
   onSignOut: () => void;
@@ -51,28 +62,12 @@ const STORAGE_SETTINGS_KEY = 'supersom_ai_user_settings_v1';
 
 interface LocalSettingsState {
   speechRate: string;
-  autoSpeakResponses: boolean;
-  completionChimes: boolean;
-  streamSounds: boolean;
-  quotaAlerts: boolean;
   safeSearchLevel: 'strict' | 'moderate' | 'off';
-  sandboxCode: boolean;
-  optOutTraining: boolean;
-  telemetrySharing: boolean;
-  autoArchiveDays: boolean;
 }
 
 const DEFAULT_SETTINGS: LocalSettingsState = {
   speechRate: '1.0',
-  autoSpeakResponses: true,
-  completionChimes: true,
-  streamSounds: false,
-  quotaAlerts: true,
   safeSearchLevel: 'moderate',
-  sandboxCode: true,
-  optOutTraining: true,
-  telemetrySharing: false,
-  autoArchiveDays: false,
 };
 
 export function SettingsModal({
@@ -81,8 +76,13 @@ export function SettingsModal({
   user,
   plan,
   voiceName,
+  voiceGender,
+  voiceReplyEnabled,
   onChangeVoice,
+  onChangeVoiceGender,
+  onToggleVoiceReply,
   languagePreference,
+  onChangeLanguage,
   onOpenSubscription,
   onOpenPrivacyPolicy,
   onSignOut,
@@ -94,7 +94,19 @@ export function SettingsModal({
     try {
       const saved = localStorage.getItem(STORAGE_SETTINGS_KEY);
       if (saved) {
-        return { ...DEFAULT_SETTINGS, ...JSON.parse(saved) };
+        const parsed = JSON.parse(saved) as Partial<LocalSettingsState>;
+        return {
+          speechRate:
+            typeof parsed.speechRate === 'string'
+              ? parsed.speechRate
+              : DEFAULT_SETTINGS.speechRate,
+          safeSearchLevel:
+            parsed.safeSearchLevel === 'strict' ||
+            parsed.safeSearchLevel === 'off' ||
+            parsed.safeSearchLevel === 'moderate'
+              ? parsed.safeSearchLevel
+              : DEFAULT_SETTINGS.safeSearchLevel,
+        };
       }
     } catch {
       // Fallback
@@ -103,6 +115,7 @@ export function SettingsModal({
   });
 
   const [testPlaying, setTestPlaying] = useState(false);
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [saveToast, setSaveToast] = useState<string | null>(null);
 
   useEffect(() => {
@@ -126,16 +139,38 @@ export function SettingsModal({
       setTestPlaying(false);
       return;
     }
+    const activeLang =
+      languagePreference && languagePreference !== 'Auto-detect'
+        ? languagePreference
+        : 'English';
+
+    const sampleByLanguage: Record<string, { male: string; female: string }> = {
+      Urdu: {
+        male: 'السلام علیکم! میں سپر سوم ہوں، سعد عثمان مغل کی تخلیق۔ آپ اس وقت مردانہ اردو آواز سن رہے ہیں۔',
+        female: 'السلام علیکم! میں سپر سوم ہوں، سعد عثمان مغل کی تخلیق۔ آپ اس وقت زنانہ اردو آواز سن رہے ہیں۔',
+      },
+      Hindi: {
+        male: 'नमस्ते! मैं सुपर सोम हूँ, साद उस्मान मुग़ल द्वारा बनाया गया। आप पुरुष हिंदी आवाज़ सुन रहे हैं।',
+        female: 'नमस्ते! मैं सुपर सोम हूँ, साद उस्मान मुग़ल द्वारा बनाया गया। आप महिला हिंदी आवाज़ सुन रहे हैं।',
+      },
+      Arabic: {
+        male: 'مرحباً! أنا سوبر سوم، من تطوير سعد عثمان مغل. تستمع الآن إلى الصوت العربي الرجالي.',
+        female: 'مرحباً! أنا سوبر سوم، من تطوير سعد عثمان مغل. تستمع الآن إلى الصوت العربي النسائي.',
+      },
+    };
+
+    const customSample = sampleByLanguage[activeLang];
+    const sampleText = customSample
+      ? customSample[voiceGender]
+      : `Hello! I am Super SOM, made by Saad Osman Mughal. You are listening to the ${voiceGender} ${activeLang} voice.`;
+
     setTestPlaying(true);
-    void speakWithFita(
-      `Hello! I am Super SOM, created by Saad Osman Mughal. I am testing the ${voiceName} voice for you.`,
-      languagePreference,
-      {
-        voiceName,
-        onStart: () => setTestPlaying(true),
-        onEnd: () => setTestPlaying(false),
-      }
-    );
+    void speakWithFita(sampleText, activeLang, {
+      voiceName,
+      voiceGender,
+      onStart: () => setTestPlaying(true),
+      onEnd: () => setTestPlaying(false),
+    });
   };
 
   const handleExportData = () => {
@@ -176,7 +211,6 @@ export function SettingsModal({
   const tabs: Array<{ id: SettingsTab; label: string; icon: typeof UserIcon }> = [
     { id: 'account', label: 'Account', icon: UserIcon },
     { id: 'voice', label: 'Voice', icon: Mic },
-    { id: 'notifications', label: 'Notifications', icon: Bell },
     { id: 'safety', label: 'Safety', icon: Shield },
     { id: 'security', label: 'Security and login', icon: KeyRound },
     { id: 'storage', label: 'Storage', icon: HardDrive },
@@ -351,9 +385,94 @@ export function SettingsModal({
           {/* TAB 2: Voice */}
           {activeTab === 'voice' && (
             <div className="space-y-5">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-300">
+                    Voice Language
+                  </label>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {QUICK_VOICE_LANGUAGES.map((lang) => (
+                      <button
+                        key={lang}
+                        type="button"
+                        onClick={() => {
+                          onChangeLanguage(lang);
+                          triggerToast(`Language switched to ${lang}`);
+                        }}
+                        className={`h-9 rounded-xl text-xs font-semibold transition-colors ${
+                          languagePreference === lang
+                            ? 'bg-indigo-600 text-white shadow-sm'
+                            : 'border border-indigo-400/20 bg-[#070B1E] text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        {lang}
+                      </button>
+                    ))}
+                  </div>
+                  <select
+                    aria-label="All languages"
+                    value={languagePreference}
+                    onChange={(e) => {
+                      onChangeLanguage(e.target.value);
+                      triggerToast(`Language set to ${e.target.value}`);
+                    }}
+                    className="mt-2 h-9 w-full rounded-xl border border-indigo-400/20 bg-[#070B1E] px-2.5 text-xs text-slate-200 focus:border-indigo-400/50 focus:outline-none"
+                  >
+                    {SUPPORTED_LANGUAGES.map((lang) => (
+                      <option key={lang.label} value={lang.label}>
+                        {lang.label === 'Auto-detect'
+                          ? 'Auto-detect'
+                          : `${lang.label} — ${lang.nativeName}`}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-300">
+                    Voice Type (Male / Female)
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onChangeVoiceGender('male');
+                        triggerToast('Switched to Male voice');
+                      }}
+                      aria-pressed={voiceGender === 'male'}
+                      className={`h-9 rounded-xl text-xs font-semibold transition-colors ${
+                        voiceGender === 'male'
+                          ? 'border border-sky-400/60 bg-sky-500/25 text-white'
+                          : 'border border-indigo-400/20 bg-[#070B1E] text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      Male
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onChangeVoiceGender('female');
+                        triggerToast('Switched to Female voice');
+                      }}
+                      aria-pressed={voiceGender === 'female'}
+                      className={`h-9 rounded-xl text-xs font-semibold transition-colors ${
+                        voiceGender === 'female'
+                          ? 'border border-violet-400/60 bg-violet-500/25 text-white'
+                          : 'border border-indigo-400/20 bg-[#070B1E] text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      Female
+                    </button>
+                  </div>
+                  <p className="mt-2 text-[11px] text-slate-400">
+                    Active: <span className="font-semibold text-indigo-200">{getLanguageVoiceLabel(languagePreference, voiceGender)}</span> ({voiceName})
+                  </p>
+                </div>
+              </div>
+
               <div>
                 <label className="mb-2 block text-xs font-semibold text-slate-300">
-                  Default Speaking Voice
+                  Voice Profiles ({languagePreference} · Male / Female)
                 </label>
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   {FITA_VOICES.map((v) => (
@@ -362,7 +481,7 @@ export function SettingsModal({
                       type="button"
                       onClick={() => {
                         onChangeVoice(v.name);
-                        triggerToast(`Voice changed to ${v.name}`);
+                        triggerToast(`Voice changed to ${v.label} (${v.name})`);
                       }}
                       className={`flex items-start gap-3 rounded-2xl border p-3.5 text-left transition-all ${
                         voiceName === v.name
@@ -372,7 +491,12 @@ export function SettingsModal({
                     >
                       <Volume2 className="mt-0.5 h-4 w-4 shrink-0 text-indigo-300" />
                       <div>
-                        <div className="font-semibold text-white">{v.name}</div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-semibold text-white">{v.label}</span>
+                          <span className="text-[10px] font-mono text-indigo-300">
+                            {v.name}
+                          </span>
+                        </div>
                         <div className="text-[11px] text-slate-400">{v.tone}</div>
                       </div>
                     </button>
@@ -405,14 +529,14 @@ export function SettingsModal({
                     Auto-play voice on chat reply
                   </div>
                   <div className="text-[11px] text-slate-400">
-                    Automatically speak assistant replies aloud with Gemini voice audio
+                    Automatically speak assistant replies aloud in the selected language and voice
                   </div>
                 </div>
                 <input
                   type="checkbox"
-                  checked={settings.autoSpeakResponses}
+                  checked={voiceReplyEnabled}
                   onChange={(e) => {
-                    setSettings((s) => ({ ...s, autoSpeakResponses: e.target.checked }));
+                    onToggleVoiceReply(e.target.checked);
                     triggerToast(e.target.checked ? 'Auto-play voice enabled' : 'Auto-play voice disabled');
                   }}
                   className="h-5 w-5 accent-indigo-500 rounded cursor-pointer"
@@ -432,77 +556,12 @@ export function SettingsModal({
             </div>
           )}
 
-          {/* TAB 3: Notifications */}
-          {activeTab === 'notifications' && (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between rounded-2xl border border-indigo-400/15 bg-[#070B1E] p-4">
-                <div>
-                  <div className="text-xs font-semibold text-white">
-                    Completion Chimes
-                  </div>
-                  <div className="text-[11px] text-slate-400">
-                    Play a gentle tone when Super SOM finishes long code or text generation
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={settings.completionChimes}
-                  onChange={(e) => {
-                    setSettings((s) => ({ ...s, completionChimes: e.target.checked }));
-                    triggerToast('Notification preferences updated');
-                  }}
-                  className="h-5 w-5 accent-indigo-500 rounded cursor-pointer"
-                />
-              </div>
-
-              <div className="flex items-center justify-between rounded-2xl border border-indigo-400/15 bg-[#070B1E] p-4">
-                <div>
-                  <div className="text-xs font-semibold text-white">
-                    Stream Sound Effects
-                  </div>
-                  <div className="text-[11px] text-slate-400">
-                    Subtle typing audio cues during live generation
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={settings.streamSounds}
-                  onChange={(e) => {
-                    setSettings((s) => ({ ...s, streamSounds: e.target.checked }));
-                    triggerToast('Notification preferences updated');
-                  }}
-                  className="h-5 w-5 accent-indigo-500 rounded cursor-pointer"
-                />
-              </div>
-
-              <div className="flex items-center justify-between rounded-2xl border border-indigo-400/15 bg-[#070B1E] p-4">
-                <div>
-                  <div className="text-xs font-semibold text-white">
-                    Quota and Plan Alerts
-                  </div>
-                  <div className="text-[11px] text-slate-400">
-                    Show informative heads-up notifications before reaching daily limits
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={settings.quotaAlerts}
-                  onChange={(e) => {
-                    setSettings((s) => ({ ...s, quotaAlerts: e.target.checked }));
-                    triggerToast('Notification preferences updated');
-                  }}
-                  className="h-5 w-5 accent-indigo-500 rounded cursor-pointer"
-                />
-              </div>
-            </div>
-          )}
-
-          {/* TAB 4: Safety */}
+          {/* TAB 3: Safety */}
           {activeTab === 'safety' && (
             <div className="space-y-4">
               <div>
                 <label className="mb-1.5 block text-xs font-semibold text-slate-300">
-                  SafeSearch & Content Filter Level
+                  SafeSearch &amp; Content Filter Level
                 </label>
                 <select
                   value={settings.safeSearchLevel}
@@ -515,69 +574,56 @@ export function SettingsModal({
                   }}
                   className="h-10 w-full rounded-xl border border-indigo-400/20 bg-[#070B1E] px-3 text-xs text-slate-200 focus:border-indigo-400/50 focus:outline-none"
                 >
-                  <option value="strict">Strict — High protection for all users</option>
-                  <option value="moderate">Moderate — Balanced filter (Recommended)</option>
-                  <option value="off">Minimal — Unrestricted creative responses</option>
+                  <option value="strict">Strict — Family-friendly responses</option>
+                  <option value="moderate">Moderate — Balanced safety filter (Recommended)</option>
+                  <option value="off">Standard Creative — Minimal extra filtering</option>
                 </select>
               </div>
 
-              <div className="flex items-center justify-between rounded-2xl border border-indigo-400/15 bg-[#070B1E] p-4">
-                <div>
-                  <div className="text-xs font-semibold text-white">
-                    Code Execution Sandbox Guard
-                  </div>
-                  <div className="text-[11px] text-slate-400">
-                    Verify shell commands and file changes before executing scripts
-                  </div>
+              <div className="rounded-2xl border border-indigo-400/15 bg-[#070B1E] p-4 text-xs text-slate-400">
+                <div className="font-semibold text-white mb-1">
+                  Browser Preview Isolation
                 </div>
-                <input
-                  type="checkbox"
-                  checked={settings.sandboxCode}
-                  onChange={(e) => {
-                    setSettings((s) => ({ ...s, sandboxCode: e.target.checked }));
-                    triggerToast('Code safety sandbox updated');
-                  }}
-                  className="h-5 w-5 accent-indigo-500 rounded cursor-pointer"
-                />
+                Coding Helper HTML/JS live previews run inside a restricted iframe sandbox (<code>allow-scripts</code>) without direct access to your account cookies or parent storage.
               </div>
 
               <div className="rounded-2xl border border-indigo-400/15 bg-[#070B1E] p-4 text-xs text-slate-400">
                 <div className="font-semibold text-white mb-1">
                   Responsible AI by Saad Osman Mughal
                 </div>
-                Super SOM adheres to rigorous security standards. Prompt injections and unauthorized system intrusions are actively mitigated.
+                Super SOM filters rendered links, verifies uploads, and protects your workspace session server-side.
               </div>
             </div>
           )}
 
-          {/* TAB 5: Security and login */}
+          {/* TAB 4: Security and login */}
           {activeTab === 'security' && (
             <div className="space-y-4 text-xs">
               <div className="rounded-2xl border border-indigo-400/15 bg-[#070B1E] p-4 space-y-2.5">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span className="text-slate-400">Authentication Provider</span>
-                  <span className="font-semibold text-white">Google Workspace OAuth / Firebase</span>
+                  <span className="font-semibold text-white">Firebase Google Sign-In</span>
                 </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-400">Encryption Level</span>
-                  <span className="font-semibold text-emerald-400">AES-256 / SSL TLS 1.3</span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-400">Transport Security</span>
+                  <span className="font-semibold text-emerald-400">HTTPS / TLS Encrypted</span>
                 </div>
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span className="text-slate-400">API Key Privacy</span>
-                  <span className="font-semibold text-emerald-400">Server-Side Strict (Never exposed to client)</span>
+                  <span className="font-semibold text-emerald-400">Server-Side Only (Never sent to browser)</span>
                 </div>
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span className="text-slate-400">Session Status</span>
-                  <span className="font-semibold text-indigo-300">Active & Verified</span>
+                  <span className="font-semibold text-indigo-300">Active &amp; Token-Verified</span>
                 </div>
               </div>
 
               <div className="rounded-2xl border border-indigo-400/15 bg-[#070B1E] p-4">
                 <div className="font-semibold text-white mb-1">
-                  Single Sign-On & Multi-Device Protection
+                  Session Protection
                 </div>
                 <p className="text-slate-400 leading-relaxed mb-3">
-                  Your credentials are secure. If you lose access or suspect suspicious activity, you can sign out immediately.
+                  Your account session is verified by Firebase Authentication. If you lose access or use a shared device, sign out immediately.
                 </p>
                 <button
                   type="button"
@@ -591,7 +637,7 @@ export function SettingsModal({
             </div>
           )}
 
-          {/* TAB 6: Storage */}
+          {/* TAB 5: Storage */}
           {activeTab === 'storage' && (
             <div className="space-y-4 text-xs">
               <div className="rounded-2xl border border-indigo-400/15 bg-[#070B1E] p-4 space-y-2.5">
@@ -604,8 +650,8 @@ export function SettingsModal({
                   <span className="font-mono text-indigo-300">{totalConversationsCount} chats</span>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="text-slate-400">Local Browser Cache</span>
-                  <span className="font-mono text-emerald-400">Healthy / Optimized</span>
+                  <span className="text-slate-400">Local Session Cache</span>
+                  <span className="font-mono text-emerald-400">Healthy</span>
                 </div>
               </div>
 
@@ -616,56 +662,25 @@ export function SettingsModal({
                   className="inline-flex h-10 items-center gap-2 rounded-xl border border-indigo-400/30 bg-indigo-500/20 px-4 text-xs font-semibold text-indigo-100 hover:bg-indigo-500/30"
                 >
                   <Database className="h-4 w-4" />
-                  <span>Clear Media Cache</span>
+                  <span>Clear Session Cache</span>
                 </button>
               </div>
             </div>
           )}
 
-          {/* TAB 7: Privacy center */}
+          {/* TAB 6: Privacy center */}
           {activeTab === 'privacy' && (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between rounded-2xl border border-indigo-400/15 bg-[#070B1E] p-4">
-                <div>
-                  <div className="text-xs font-semibold text-white">
-                    Opt out of Model Training
-                  </div>
-                  <div className="text-[11px] text-slate-400">
-                    Ensure your conversations and uploaded files are never used to train public AI models
-                  </div>
+            <div className="space-y-4 text-xs">
+              <div className="rounded-2xl border border-indigo-400/15 bg-[#070B1E] p-4 space-y-2.5">
+                <div className="font-semibold text-white">
+                  Private by Architecture
                 </div>
-                <input
-                  type="checkbox"
-                  checked={settings.optOutTraining}
-                  onChange={(e) => {
-                    setSettings((s) => ({ ...s, optOutTraining: e.target.checked }));
-                    triggerToast('Training privacy preference saved');
-                  }}
-                  className="h-5 w-5 accent-indigo-500 rounded cursor-pointer"
-                />
+                <p className="text-slate-400 leading-relaxed">
+                  Your conversations, uploaded media, and payment proof screenshots are scoped strictly to your Firebase user ID and verified server-side. Super SOM does not include third-party advertising SDKs or analytics trackers.
+                </p>
               </div>
 
-              <div className="flex items-center justify-between rounded-2xl border border-indigo-400/15 bg-[#070B1E] p-4">
-                <div>
-                  <div className="text-xs font-semibold text-white">
-                    Third-Party Telemetry Sharing
-                  </div>
-                  <div className="text-[11px] text-slate-400">
-                    Disable telemetry tracking and anonymous diagnostic metrics
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={settings.telemetrySharing}
-                  onChange={(e) => {
-                    setSettings((s) => ({ ...s, telemetrySharing: e.target.checked }));
-                    triggerToast('Telemetry preferences saved');
-                  }}
-                  className="h-5 w-5 accent-indigo-500 rounded cursor-pointer"
-                />
-              </div>
-
-              <div className="pt-2">
+              <div className="pt-1">
                 <button
                   type="button"
                   onClick={() => {
@@ -681,16 +696,16 @@ export function SettingsModal({
             </div>
           )}
 
-          {/* TAB 8: History and data */}
+          {/* TAB 7: History and data */}
           {activeTab === 'history' && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between rounded-2xl border border-indigo-400/15 bg-[#070B1E] p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-indigo-400/15 bg-[#070B1E] p-4">
                 <div>
                   <div className="text-xs font-semibold text-white">
-                    Export Personal Data & Chat History
+                    Export Personal Data &amp; Preferences
                   </div>
                   <div className="text-[11px] text-slate-400">
-                    Download an archived copy of your account profile, preferences, and conversations in JSON format
+                    Download a JSON archive of your account profile and active voice/safety settings
                   </div>
                 </div>
                 <button
@@ -704,7 +719,7 @@ export function SettingsModal({
               </div>
 
               {onClearAllHistory && (
-                <div className="flex items-center justify-between rounded-2xl border border-rose-400/25 bg-rose-950/20 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-400/25 bg-rose-950/20 p-4">
                   <div>
                     <div className="text-xs font-semibold text-rose-200">
                       Clear Conversation History
@@ -713,19 +728,39 @@ export function SettingsModal({
                       Delete all stored conversations across your Super SOM workspace
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (window.confirm('Are you sure you want to delete all chat history? This cannot be undone.')) {
-                        onClearAllHistory();
-                        triggerToast('All chat history cleared');
-                      }
-                    }}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-rose-400/30 bg-rose-950/40 px-3.5 text-xs font-semibold text-rose-200 hover:bg-rose-900/50 shrink-0"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    <span>Clear all chats</span>
-                  </button>
+                  {!confirmClearAll ? (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearAll(true)}
+                      disabled={totalConversationsCount === 0}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-rose-400/30 bg-rose-950/40 px-3.5 text-xs font-semibold text-rose-200 hover:bg-rose-900/50 disabled:opacity-50 shrink-0"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>Clear all chats</span>
+                    </button>
+                  ) : (
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClearAllHistory();
+                          setConfirmClearAll(false);
+                          triggerToast('All chat history cleared');
+                        }}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 text-xs font-semibold text-white hover:bg-rose-500"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Confirm delete all</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearAll(false)}
+                        className="inline-flex h-9 items-center rounded-xl border border-slate-500/30 px-3 text-xs font-medium text-slate-300 hover:text-white"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

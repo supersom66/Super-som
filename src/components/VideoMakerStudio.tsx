@@ -94,12 +94,12 @@ export function VideoMakerStudio({
     setPhase('planning');
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (durationSeconds > 5 && auth.currentUser) {
+      if (auth.currentUser) {
         const idToken = await auth.currentUser.getIdToken();
         headers.Authorization = `Bearer ${idToken}`;
-        if (proEntitlementToken) {
-          headers['x-pro-token'] = proEntitlementToken;
-        }
+      }
+      if (durationSeconds > 5 && proEntitlementToken) {
+        headers['x-pro-token'] = proEntitlementToken;
       }
       const res = await fetch('/api/video/plan', {
         method: 'POST',

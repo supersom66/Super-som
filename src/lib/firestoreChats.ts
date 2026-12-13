@@ -23,6 +23,7 @@ import type {
   PaymentMethodType,
   PaymentOrder,
   PlanTier,
+  SongTrackData,
   UserSubscriptionState,
 } from '../types/chat';
 
@@ -84,9 +85,27 @@ export async function ensureUserProfile(
       typeof data.preferredLanguage === 'string' && data.preferredLanguage
         ? data.preferredLanguage
         : fallbackLanguage;
-    const plan: PlanTier = data.plan === 'pro' ? 'pro' : 'free';
+    let plan: PlanTier = data.plan === 'pro' ? 'pro' : 'free';
     const billingCycle: BillingCycle =
       data.billingCycle === 'yearly' ? 'yearly' : 'monthly';
+    let subscriptionRenewAt =
+      typeof data.subscriptionRenewAt === 'string'
+        ? data.subscriptionRenewAt
+        : '';
+
+    if (plan === 'pro' && subscriptionRenewAt) {
+      const renewMs = Date.parse(subscriptionRenewAt);
+      if (!Number.isNaN(renewMs) && renewMs <= Date.now()) {
+        plan = 'free';
+        subscriptionRenewAt = '';
+        void updateDoc(ref, {
+          plan: 'free',
+          subscriptionRenewAt: '',
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+      }
+    }
+
     const storedDate =
       typeof data.dailyMessageDate === 'string' ? data.dailyMessageDate : today;
     const dailyMessageCount =
@@ -121,10 +140,7 @@ export async function ensureUserProfile(
       dailyImageDate: today,
       dailyCodeCount,
       dailyCodeDate: today,
-      subscriptionRenewAt:
-        typeof data.subscriptionRenewAt === 'string'
-          ? data.subscriptionRenewAt
-          : '',
+      subscriptionRenewAt,
       cardLast4: typeof data.cardLast4 === 'string' ? data.cardLast4 : '',
       paymentMethod,
       paymentMethodLabel:
@@ -570,6 +586,10 @@ export async function fetchConversationMessages(
           sources: Array.isArray(data.sources)
             ? (data.sources as GroundingSource[])
             : undefined,
+          songTrack:
+            data.songTrack && typeof data.songTrack === 'object'
+              ? (data.songTrack as SongTrackData)
+              : undefined,
           isError: Boolean(data.isError),
         },
       };
@@ -650,6 +670,65 @@ export async function persistConversationMessages(
         }))
       : undefined;
 
+    const rawScore = msg.songTrack?.score;
+    const safeScore =
+      rawScore && typeof rawScore === 'object'
+        ? {
+            bpm: Math.max(
+              40,
+              Math.min(240, Math.round(Number(rawScore.bpm) || 96))
+            ),
+            instrumentLead: String(rawScore.instrumentLead || 'pad').slice(0, 32),
+            drumStyle: String(rawScore.drumStyle || 'lofi').slice(0, 32),
+            chords: Array.isArray(rawScore.chords)
+              ? rawScore.chords
+                  .slice(0, 16)
+                  .map((bar) =>
+                    Array.isArray(bar)
+                      ? bar.slice(0, 8).map((n) => Math.round(Number(n) || 60))
+                      : [60, 64, 67]
+                  )
+              : [[60, 64, 67]],
+            melody: Array.isArray(rawScore.melody)
+              ? rawScore.melody.slice(0, 64).map((m) => ({
+                  step: Math.max(0, Math.min(63, Math.round(Number(m?.step) || 0))),
+                  midi: Math.max(24, Math.min(108, Math.round(Number(m?.midi) || 64))),
+                  durationSteps: Math.max(
+                    1,
+                    Math.min(16, Math.round(Number(m?.durationSteps) || 2))
+                  ),
+                }))
+              : [],
+            bassline: Array.isArray(rawScore.bassline)
+              ? rawScore.bassline.slice(0, 64).map((b) => ({
+                  step: Math.max(0, Math.min(63, Math.round(Number(b?.step) || 0))),
+                  midi: Math.max(24, Math.min(72, Math.round(Number(b?.midi) || 40))),
+                }))
+              : [],
+          }
+        : undefined;
+
+    const safeSongTrack =
+      msg.songTrack && msg.songTrack.status === 'ready'
+        ? {
+            status: 'ready' as const,
+            title: String(msg.songTrack.title || 'Super SOM Track').slice(0, 160),
+            subtitle: String(msg.songTrack.subtitle || '').slice(0, 160),
+            mood: String(msg.songTrack.mood || 'Emotional').slice(0, 48),
+            genre: String(msg.songTrack.genre || '').slice(0, 64),
+            language: String(msg.songTrack.language || '').slice(0, 48),
+            lyrics: String(msg.songTrack.lyrics || '').slice(0, 8000),
+            durationSeconds: Math.round(
+              Math.max(
+                10,
+                Math.min(240, Number(msg.songTrack.durationSeconds) || 166)
+              )
+            ),
+            voiceName: String(msg.songTrack.voiceName || '').slice(0, 32),
+            ...(safeScore ? { score: safeScore } : {}),
+          }
+        : undefined;
+
     try {
       await setDoc(msgRef, {
         ownerId: uid,
@@ -658,6 +737,7 @@ export async function persistConversationMessages(
         text: msg.text.slice(0, 32000),
         hasImage: Boolean(msg.image),
         ...(safeSources ? { sources: safeSources } : {}),
+        ...(safeSongTrack ? { songTrack: safeSongTrack } : {}),
         isError: Boolean(msg.isError),
         seq,
         createdAt: serverTimestamp(),

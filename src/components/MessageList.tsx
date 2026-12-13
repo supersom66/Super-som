@@ -22,12 +22,14 @@ import {
 } from 'lucide-react';
 import { FitaOrb } from './FitaOrb';
 import { MarkdownContent } from './MarkdownContent';
+import { SongTrackPlayer } from './SongTrackPlayer';
 import type { RegionalPricing } from '../lib/pricing';
 import {
   CHAT_PERSONAS,
   type ChatMessage,
   type ChatPersonaId,
   type PlanTier,
+  type SongTrackData,
   type WorkspaceMode,
 } from '../types/chat';
 
@@ -47,6 +49,7 @@ interface MessageListProps {
   onStopSpeaking: () => void;
   onSelectStarter: (prompt: string) => void;
   onEditMessage: (messageId: string, newText: string) => void;
+  onUpdateSongTrack?: (messageId: string, patch: Partial<SongTrackData>) => void;
   onRegenerate: () => void;
 }
 
@@ -77,6 +80,18 @@ const STARTER_PROMPTS = [
   },
 ];
 
+function sanitizeHttpUrl(uri: string): string | null {
+  try {
+    const parsed = new URL(uri.trim());
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    // Invalid URL
+  }
+  return null;
+}
+
 function formatDomain(uri: string): string {
   try {
     return new URL(uri).hostname.replace(/^www\./, '');
@@ -101,6 +116,7 @@ export function MessageList({
   onStopSpeaking,
   onSelectStarter,
   onEditMessage,
+  onUpdateSongTrack,
   onRegenerate,
 }: MessageListProps) {
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -141,7 +157,7 @@ export function MessageList({
             Ask Super SOM anything
           </h1>
           <p className="mt-2.5 max-w-lg text-[15px] leading-relaxed text-slate-300">
-            Super Saad Osman Mughal — Saad Osman Mughal ka apna AI dost. Chat in any language, talk
+            Super Saad Osman Mughal — chat in any language, talk
             live in Voice Mode, or build code, images, videos, and music in one
             AI workspace.
           </p>
@@ -275,7 +291,7 @@ export function MessageList({
           const isUser = msg.role === 'user';
           const isLastModel = !isUser && index === messages.length - 1;
           const isCurrentlyThinking =
-            isLastModel && isStreaming && msg.text.length === 0;
+            isLastModel && isStreaming && msg.text.length === 0 && !msg.songTrack;
           const isSpeakingThis = speakingMessageId === msg.id;
           const isEditingThis = editingId === msg.id;
 
@@ -415,7 +431,25 @@ export function MessageList({
                     Thinking...
                   </div>
                 ) : (
-                  <MarkdownContent content={msg.text} />
+                  <>
+                    {msg.text.trim().length > 0 && (
+                      <MarkdownContent content={msg.text} />
+                    )}
+                    {msg.songTrack && (
+                      <SongTrackPlayer
+                        track={msg.songTrack}
+                        onUpdateAudioUrl={(audioUrl, durationSeconds) =>
+                          onUpdateSongTrack?.(msg.id, {
+                            audioUrl,
+                            ...(durationSeconds ? { durationSeconds } : {}),
+                          })
+                        }
+                        onUpdateCoverUrl={(coverImageUrl) =>
+                          onUpdateSongTrack?.(msg.id, { coverImageUrl })
+                        }
+                      />
+                    )}
+                  </>
                 )}
 
                 {msg.sources && msg.sources.length > 0 && (
@@ -424,20 +458,24 @@ export function MessageList({
                       Sources
                     </div>
                     <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs">
-                      {msg.sources.map((source) => (
-                        <a
-                          key={source.uri}
-                          href={source.uri}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex max-w-[260px] items-center gap-1.5 text-indigo-300 transition-colors hover:text-indigo-200"
-                        >
-                          <ExternalLink className="h-3 w-3 shrink-0" />
-                          <span className="truncate">
-                            {source.title || formatDomain(source.uri)}
-                          </span>
-                        </a>
-                      ))}
+                      {msg.sources.map((source) => {
+                        const safeUri = sanitizeHttpUrl(source.uri);
+                        if (!safeUri) return null;
+                        return (
+                          <a
+                            key={safeUri}
+                            href={safeUri}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex max-w-[260px] items-center gap-1.5 text-indigo-300 transition-colors hover:text-indigo-200"
+                          >
+                            <ExternalLink className="h-3 w-3 shrink-0" />
+                            <span className="truncate">
+                              {source.title || formatDomain(safeUri)}
+                            </span>
+                          </a>
+                        );
+                      })}
                     </div>
                   </div>
                 )}

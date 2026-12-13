@@ -6,6 +6,7 @@ import {
   Image as ImageIcon,
   Inbox,
   Loader2,
+  MessageCircle,
   RefreshCw,
   ShieldAlert,
   X,
@@ -17,9 +18,11 @@ import type { PaymentOrder, PaymentOrderStatus } from '../types/chat';
 interface AdminInboxStudioProps {
   isOwnerAdmin: boolean;
   adminOrders: PaymentOrder[];
+  supportUnreadCount?: number;
   onRefreshOrders: () => Promise<void>;
   onAdminConfirmOrder: (order: PaymentOrder) => Promise<void>;
   onAdminRejectOrder: (order: PaymentOrder, reason?: string) => Promise<void>;
+  onOpenSupportChat?: (order?: PaymentOrder) => void;
 }
 
 interface AuthenticatedProofImageProps {
@@ -125,9 +128,11 @@ function AuthenticatedProofImage({
 export function AdminInboxStudio({
   isOwnerAdmin,
   adminOrders,
+  supportUnreadCount = 0,
   onRefreshOrders,
   onAdminConfirmOrder,
   onAdminRejectOrder,
+  onOpenSupportChat,
 }: AdminInboxStudioProps) {
   const [filter, setFilter] = useState<'all' | PaymentOrderStatus>('pending');
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -236,17 +241,35 @@ export function AdminInboxStudio({
               </p>
             </div>
 
-            <button
-              type="button"
-              onClick={handleRefresh}
-              disabled={isRefreshing}
-              className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-2xl border border-amber-400/40 bg-amber-500/20 px-5 text-xs font-bold text-amber-200 transition-colors hover:bg-amber-500/30 disabled:opacity-60"
-            >
-              <RefreshCw
-                className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`}
-              />
-              <span>{isRefreshing ? 'Refreshing...' : 'Refresh Inbox'}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2.5">
+              {onOpenSupportChat && (
+                <button
+                  type="button"
+                  onClick={() => onOpenSupportChat()}
+                  className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-2xl bg-[#00a884] px-5 text-xs font-bold text-[#111b21] shadow-md transition-colors hover:bg-[#06cf9c]"
+                >
+                  <MessageCircle className="h-4 w-4" />
+                  <span>Support Chat</span>
+                  {supportUnreadCount > 0 && (
+                    <span className="rounded-full bg-[#111b21] px-2 py-0.5 font-mono text-[10px] font-bold text-[#00a884]">
+                      {supportUnreadCount}
+                    </span>
+                  )}
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={handleRefresh}
+                disabled={isRefreshing}
+                className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-2xl border border-amber-400/40 bg-amber-500/20 px-5 text-xs font-bold text-amber-200 transition-colors hover:bg-amber-500/30 disabled:opacity-60"
+              >
+                <RefreshCw
+                  className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`}
+                />
+                <span>{isRefreshing ? 'Refreshing...' : 'Refresh Inbox'}</span>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -435,7 +458,7 @@ export function AdminInboxStudio({
                               ) : (
                                 <CheckCircle2 className="h-4 w-4" />
                               )}
-                              <span>APPROVE &amp; GIVE PRO ACCESS</span>
+                              <span>ALLOW PRO (START PRO)</span>
                             </button>
 
                             {/* REJECT BUTTON */}
@@ -449,6 +472,18 @@ export function AdminInboxStudio({
                               <span>REJECT</span>
                             </button>
                           </div>
+                        </div>
+                      )}
+                      {onOpenSupportChat && (
+                        <div className="pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => onOpenSupportChat(order)}
+                            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#00a884]/40 bg-[#00a884]/15 px-3.5 text-xs font-semibold text-[#25d366] transition-colors hover:bg-[#00a884]/25"
+                          >
+                            <MessageCircle className="h-3.5 w-3.5" />
+                            <span>Chat with Buyer on Support</span>
+                          </button>
                         </div>
                       )}
                     </div>

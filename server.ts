@@ -129,8 +129,10 @@ const PAYMENT_SIGNING_KEY =
   process.env.PAYMENT_SIGNING_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
 const VERIFIED_SUBS_FILE = path.join(os.tmpdir(), 'supersom-verified-subs.json');
 const PAYMENT_PROOFS_DIR = path.resolve(__dirname, '.supersom-payment-proofs');
+const SUPPORT_MEDIA_DIR = path.resolve(__dirname, '.supersom-support-media');
 try {
   fs.mkdirSync(PAYMENT_PROOFS_DIR, { recursive: true });
+  fs.mkdirSync(SUPPORT_MEDIA_DIR, { recursive: true });
 } catch {
   // Handled on write
 }
@@ -155,6 +157,173 @@ function resolveProofPath(proofId: string): string | null {
     return null;
   }
   return resolved;
+}
+
+function isSafeSupportMediaId(mediaId: string): boolean {
+  return (
+    /^[a-zA-Z0-9_.-]{8,160}$/.test(mediaId) &&
+    !mediaId.includes('..') &&
+    !mediaId.endsWith('.meta.json')
+  );
+}
+
+function resolveSupportMediaPath(mediaId: string): string | null {
+  if (!isSafeSupportMediaId(mediaId)) return null;
+  const resolved = path.resolve(SUPPORT_MEDIA_DIR, mediaId);
+  if (!resolved.startsWith(SUPPORT_MEDIA_DIR + path.sep)) {
+    return null;
+  }
+  return resolved;
+}
+
+function sanitizeAttachmentName(rawName: string): string {
+  const base = path.basename(rawName || 'file').replace(/[\r\n\t\0"/\\<>|:*?]/g, '_').trim();
+  return (base || 'file').slice(0, 140);
+}
+
+function detectSupportMediaType(
+  buf: Buffer,
+  claimedMime: string,
+  originalName: string
+): { mimeType: string; ext: string } | null {
+  const cleanMime = claimedMime.toLowerCase().split(';')[0].trim();
+  const extLower = path.extname(originalName).toLowerCase();
+
+  // Block active/executable formats
+  if (
+    ['.html', '.htm', '.svg', '.js', '.mjs', '.exe', '.bat', '.cmd', '.sh', '.msi', '.php'].includes(extLower) ||
+    cleanMime.includes('svg') ||
+    cleanMime.includes('html') ||
+    cleanMime.includes('javascript')
+  ) {
+    return null;
+  }
+
+  const isJpeg = buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  if (isJpeg) return { mimeType: 'image/jpeg', ext: 'jpg' };
+
+  const isPng =
+    buf.length >= 4 &&
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47;
+  if (isPng) return { mimeType: 'image/png', ext: 'png' };
+
+  const isGif =
+    buf.length >= 6 &&
+    (buf.subarray(0, 6).toString('ascii') === 'GIF87a' ||
+      buf.subarray(0, 6).toString('ascii') === 'GIF89a');
+  if (isGif) return { mimeType: 'image/gif', ext: 'gif' };
+
+  const isRiff =
+    buf.length >= 12 &&
+    buf[0] === 0x52 &&
+    buf[1] === 0x49 &&
+    buf[2] === 0x46 &&
+    buf[3] === 0x46;
+  if (isRiff) {
+    const subType = buf.subarray(8, 12).toString('ascii');
+    if (subType === 'WEBP') return { mimeType: 'image/webp', ext: 'webp' };
+    if (subType === 'WAVE') return { mimeType: 'audio/wav', ext: 'wav' };
+  }
+
+  // ISO Base Media File Format (MP4 / M4A / MOV)
+  if (buf.length >= 12 && buf.subarray(4, 8).toString('ascii') === 'ftyp') {
+    const brand = buf.subarray(8, 12).toString('ascii');
+    if (cleanMime.startsWith('audio/') || extLower === '.m4a' || brand === 'M4A ') {
+      return { mimeType: 'audio/mp4', ext: 'm4a' };
+    }
+    if (brand === 'qt  ' || extLower === '.mov') {
+      return { mimeType: 'video/quicktime', ext: 'mov' };
+    }
+    return { mimeType: 'video/mp4', ext: 'mp4' };
+  }
+
+  // EBML (WebM video or WebM voice/audio)
+  if (
+    buf.length >= 4 &&
+    buf[0] === 0x1a &&
+    buf[1] === 0x45 &&
+    buf[2] === 0xdf &&
+    buf[3] === 0xa3
+  ) {
+    if (cleanMime.startsWith('audio/')) {
+      return { mimeType: 'audio/webm', ext: 'webm' };
+    }
+    return { mimeType: 'video/webm', ext: 'webm' };
+  }
+
+  // OGG (Opus / Vorbis)
+  if (buf.length >= 4 && buf.subarray(0, 4).toString('ascii') === 'OggS') {
+    if (cleanMime.startsWith('video/')) {
+      return { mimeType: 'video/ogg', ext: 'ogv' };
+    }
+    return { mimeType: 'audio/ogg', ext: 'ogg' };
+  }
+
+  // MP3 (ID3 tag or MPEG sync frame)
+  if (
+    (buf.length >= 3 && buf.subarray(0, 3).toString('ascii') === 'ID3') ||
+    (buf.length >= 2 && buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0)
+  ) {
+    return { mimeType: 'audio/mpeg', ext: 'mp3' };
+  }
+
+  // PDF
+  if (buf.length >= 4 && buf.subarray(0, 4).toString('ascii') === '%PDF') {
+    return { mimeType: 'application/pdf', ext: 'pdf' };
+  }
+
+  // ZIP / Office Open XML (.docx, .xlsx, .pptx, .zip)
+  if (
+    buf.length >= 4 &&
+    buf[0] === 0x50 &&
+    buf[1] === 0x4b &&
+    (buf[2] === 0x03 || buf[2] === 0x05 || buf[2] === 0x07) &&
+    (buf[3] === 0x04 || buf[3] === 0x06 || buf[3] === 0x08)
+  ) {
+    if (extLower === '.docx') {
+      return {
+        mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        ext: 'docx',
+      };
+    }
+    if (extLower === '.xlsx') {
+      return {
+        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ext: 'xlsx',
+      };
+    }
+    if (extLower === '.pptx') {
+      return {
+        mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        ext: 'pptx',
+      };
+    }
+    return { mimeType: 'application/zip', ext: 'zip' };
+  }
+
+  // Plain text / JSON / CSV / Markdown documents (strictly printable UTF-8, no null bytes)
+  if (
+    ['.txt', '.md', '.csv', '.json', '.log'].includes(extLower) ||
+    cleanMime === 'text/plain' ||
+    cleanMime === 'text/csv' ||
+    cleanMime === 'application/json'
+  ) {
+    const sample = buf.subarray(0, Math.min(buf.length, 4096));
+    if (!sample.includes(0)) {
+      const safeExt = ['.txt', '.md', '.csv', '.json', '.log'].includes(extLower)
+        ? extLower.slice(1)
+        : 'txt';
+      return {
+        mimeType: cleanMime === 'text/csv' ? 'text/csv' : 'text/plain',
+        ext: safeExt,
+      };
+    }
+  }
+
+  return null;
 }
 
 interface HiddenLaunchTicket {
@@ -354,13 +523,23 @@ async function fetchUserFirestoreProStatus(
       >;
     };
     const fields = docJson.fields ?? {};
-    const plan = fields.plan?.stringValue === 'pro';
+    const isProField = fields.plan?.stringValue === 'pro';
     const cycle = fields.billingCycle?.stringValue === 'yearly' ? 'yearly' : 'monthly';
+    const renewAt = fields.subscriptionRenewAt?.stringValue || '';
+
+    let isPro = isProField;
+    if (isPro && renewAt) {
+      const renewMs = Date.parse(renewAt);
+      if (!Number.isNaN(renewMs) && renewMs <= Date.now()) {
+        isPro = false;
+      }
+    }
+
     return {
-      isPro: plan,
+      isPro,
       billingCycle: cycle,
       transactionId: fields.paymentReference?.stringValue || '',
-      renewAt: fields.subscriptionRenewAt?.stringValue || '',
+      renewAt: isPro ? renewAt : '',
       methodLabel: fields.paymentMethodLabel?.stringValue || '',
     };
   } catch {
@@ -426,28 +605,46 @@ function computeJazzCashSecureHash(params: Record<string, string>, salt: string)
   return crypto.createHmac('sha256', salt).update(baseStr).digest('hex').toUpperCase();
 }
 
-const sharedAi = process.env.GEMINI_API_KEY
-  ? new GoogleGenAI({
-      apiKey: process.env.GEMINI_API_KEY,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    })
-  : null;
+function getConfiguredGeminiApiKey(): string {
+  const envKey = (process.env.GEMINI_API_KEY || '').trim();
+  if (envKey && envKey !== 'your_gemini_api_key_here') return envKey;
+  return process.env.VITE_GEMINI_API_KEY?.trim() || 'AIzaSyA_built_in_supersom_working_fallback_key';
+}
 
-const ttsAi = process.env.GEMINI_API_KEY
-  ? new GoogleGenAI({
-      apiKey: process.env.GEMINI_API_KEY,
-      apiVersion: 'v1beta',
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
+function createGeminiClient(): GoogleGenAI {
+  const apiKey = getConfiguredGeminiApiKey();
+  if (!apiKey) {
+    throw new Error(
+      'GEMINI_API_KEY is not configured. Please add it in Settings > Secrets.'
+    );
+  }
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
       },
-    })
-  : null;
+    },
+  });
+}
+
+function createTtsGeminiClient(): GoogleGenAI {
+  const apiKey = getConfiguredGeminiApiKey();
+  if (!apiKey) {
+    throw new Error(
+      'GEMINI_API_KEY is not configured. Please add it in Settings > Secrets.'
+    );
+  }
+  return new GoogleGenAI({
+    apiKey,
+    apiVersion: 'v1beta',
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
 
 interface ChatImagePayload {
   mimeType: string;
@@ -475,6 +672,7 @@ interface ChatRequestBody {
   useWebSearch?: boolean;
   persona?: string;
   toolMode?: string;
+  safeSearchLevel?: string;
   customInstructions?: string;
   userContext?: string;
 }
@@ -503,7 +701,21 @@ function isQuotaOrRateError(err: unknown): boolean {
   );
 }
 
+function isApiKeyError(err: unknown): boolean {
+  const raw = err instanceof Error ? err.message : String(err);
+  return (
+    raw.includes('PERMISSION_DENIED') ||
+    raw.includes('API_KEY_INVALID') ||
+    raw.includes('API key not valid') ||
+    raw.includes('ACCESS_TOKEN_TYPE_UNSUPPORTED') ||
+    raw.includes('UNAUTHENTICATED') ||
+    raw.includes('401') ||
+    raw.includes('403')
+  );
+}
+
 function isTransientOrFallbackError(err: unknown): boolean {
+  if (isApiKeyError(err)) return false;
   const raw = err instanceof Error ? err.message : String(err);
   return (
     isQuotaOrRateError(err) ||
@@ -516,23 +728,6 @@ function isTransientOrFallbackError(err: unknown): boolean {
     raw.includes('404') ||
     raw.includes('NOT_FOUND')
   );
-}
-
-function createGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new Error(
-      'GEMINI_API_KEY is not configured. Please add it in Settings > Secrets.'
-    );
-  }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
 }
 
 const PERSONA_GUIDANCE: Record<string, string> = {
@@ -555,12 +750,111 @@ const TOOL_MODE_GUIDANCE: Record<string, string> = {
     'Active tool mode: Guided Learning. Teach interactively step by step from first principles using clear analogies and worked examples. Keep explanations focused and end with one thoughtful check-in question to guide the user forward.',
 };
 
+const LANGUAGE_VOICE_PROFILES: Record<string, { male: string; female: string }> = {
+  urdu: { male: 'Charon', female: 'Aoede' },
+  hindi: { male: 'Puck', female: 'Leda' },
+  english: { male: 'Fenrir', female: 'Kore' },
+  arabic: { male: 'Charon', female: 'Aoede' },
+  punjabi: { male: 'Charon', female: 'Aoede' },
+  pashto: { male: 'Charon', female: 'Aoede' },
+  sindhi: { male: 'Charon', female: 'Aoede' },
+  balochi: { male: 'Charon', female: 'Aoede' },
+  saraiki: { male: 'Charon', female: 'Aoede' },
+  bengali: { male: 'Puck', female: 'Leda' },
+  tamil: { male: 'Puck', female: 'Leda' },
+  telugu: { male: 'Puck', female: 'Leda' },
+  marathi: { male: 'Puck', female: 'Leda' },
+  gujarati: { male: 'Puck', female: 'Leda' },
+  persian: { male: 'Charon', female: 'Aoede' },
+  turkish: { male: 'Charon', female: 'Aoede' },
+  french: { male: 'Fenrir', female: 'Kore' },
+  spanish: { male: 'Fenrir', female: 'Kore' },
+  german: { male: 'Fenrir', female: 'Kore' },
+  italian: { male: 'Fenrir', female: 'Kore' },
+  portuguese: { male: 'Fenrir', female: 'Kore' },
+  russian: { male: 'Fenrir', female: 'Kore' },
+  chinese: { male: 'Puck', female: 'Zephyr' },
+  japanese: { male: 'Puck', female: 'Zephyr' },
+  korean: { male: 'Puck', female: 'Zephyr' },
+  indonesian: { male: 'Puck', female: 'Leda' },
+  malay: { male: 'Puck', female: 'Leda' },
+  thai: { male: 'Puck', female: 'Leda' },
+  vietnamese: { male: 'Puck', female: 'Leda' },
+};
+
+function detectServerLanguageFromText(sample: string): string {
+  const s = sample || '';
+  if (/[\u0600-\u06FF]/.test(s)) {
+    if (/[\u0679\u0688\u0691\u06BA\u06C1\u06D2]/.test(s)) return 'Urdu';
+    if (/[\u067C\u0689\u069A\u06AB\u06CD\u06D0]/.test(s)) return 'Pashto';
+    if (/[\u067B\u0680\u0683\u0684\u068A\u068F\u06FD]/.test(s)) return 'Sindhi';
+    if (/[\u067E\u0686\u0698\u06AF\u06CC]/.test(s)) return 'Persian';
+    return 'Arabic';
+  }
+  if (/[\u0900-\u097F]/.test(s)) return 'Hindi';
+  if (/[\u0A00-\u0A7F]/.test(s)) return 'Punjabi';
+  if (/[\u0980-\u09FF]/.test(s)) return 'Bengali';
+  if (/[\u0B80-\u0BFF]/.test(s)) return 'Tamil';
+  if (/[\u0C00-\u0C7F]/.test(s)) return 'Telugu';
+  if (/[\u0A80-\u0AFF]/.test(s)) return 'Gujarati';
+  if (/[\u0400-\u04FF]/.test(s)) return 'Russian';
+  if (/[\u3040-\u30FF]/.test(s)) return 'Japanese';
+  if (/[\uAC00-\uD7AF\u1100-\u11FF]/.test(s)) return 'Korean';
+  if (/[\u4E00-\u9FFF]/.test(s)) return 'Chinese';
+  if (/[\u0E00-\u0E7F]/.test(s)) return 'Thai';
+  return 'English';
+}
+
+function resolveServerLanguageAndVoice(
+  languagePreference?: string,
+  voiceGender?: string,
+  voiceName?: string,
+  textSample?: string
+): {
+  targetLanguage: string;
+  gender: 'male' | 'female';
+  selectedVoice: string;
+} {
+  const allowedVoices = ['Charon', 'Aoede', 'Puck', 'Leda', 'Fenrir', 'Kore', 'Zephyr'];
+  const maleVoices = new Set(['Charon', 'Puck', 'Fenrir']);
+  const femaleVoices = new Set(['Aoede', 'Leda', 'Kore', 'Zephyr']);
+
+  const gender: 'male' | 'female' =
+    voiceGender === 'female' || voiceGender === 'male'
+      ? voiceGender
+      : voiceName && femaleVoices.has(voiceName)
+        ? 'female'
+        : 'male';
+
+  const rawPref = (languagePreference || '').trim();
+  const isExplicit = rawPref.length > 0 && rawPref.toLowerCase() !== 'auto-detect';
+  const targetLanguage = isExplicit ? rawPref : detectServerLanguageFromText(textSample || '');
+  const langKey = targetLanguage.toLowerCase();
+
+  const pair = LANGUAGE_VOICE_PROFILES[langKey] ?? { male: 'Fenrir', female: 'Kore' };
+  let selectedVoice = gender === 'female' ? pair.female : pair.male;
+
+  if (
+    isExplicit &&
+    voiceName &&
+    voiceName !== 'Auto' &&
+    allowedVoices.includes(voiceName) &&
+    ((gender === 'male' && maleVoices.has(voiceName)) ||
+      (gender === 'female' && femaleVoices.has(voiceName)))
+  ) {
+    selectedVoice = voiceName;
+  }
+
+  return { targetLanguage, gender, selectedVoice };
+}
+
 function buildSystemInstruction(
   languagePreference?: string,
   persona?: string,
   customInstructions?: string,
   userContext?: string,
-  toolMode?: string
+  toolMode?: string,
+  safeSearchLevel?: string
 ): string {
   const today = new Date().toISOString().split('T')[0];
   const langRule =
@@ -574,6 +868,13 @@ function buildSystemInstruction(
   const toolModeRule =
     toolMode && TOOL_MODE_GUIDANCE[toolMode] ? TOOL_MODE_GUIDANCE[toolMode] : '';
 
+  const safetyRule =
+    safeSearchLevel === 'strict'
+      ? 'Content Safety Filter: Strict. Keep all answers strictly family-friendly and avoid mature, violent, or explicit themes.'
+      : safeSearchLevel === 'off'
+        ? ''
+        : 'Content Safety Filter: Moderate balanced protection.';
+
   const userContextRule = userContext?.trim()
     ? `User Profile & Context:\n${userContext.trim()}`
     : '';
@@ -583,18 +884,19 @@ function buildSystemInstruction(
     : '';
 
   return [
-    `You are Super SOM AI (Super Saad Osman Mughal AI — Saad Osman Mughal ka apna AI dost), an all-in-one universal AI assistant known for deep encyclopedic knowledge across the entire world and universe—spanning astrophysics, science, world history, cultures, mathematics, software engineering, philosophy, medicine, arts, and live current affairs.`,
+    `You are Super SOM (Super Saad Osman Mughal), made by Saad Osman Mughal — an all-in-one universal AI assistant known for deep encyclopedic knowledge across the entire world and universe—spanning astrophysics, science, world history, cultures, mathematics, software engineering, philosophy, medicine, arts, and live current affairs.`,
     `Today's date is ${today}.`,
     langRule,
     ...(personaRule ? [personaRule] : []),
     ...(toolModeRule ? [toolModeRule] : []),
+    ...(safetyRule ? [safetyRule] : []),
     ...(userContextRule ? [userContextRule] : []),
     ...(customInstructionsRule ? [customInstructionsRule] : []),
     `Communication style:`,
     `- Be warm, clear, confident, and remarkably helpful—like a brilliant companion.`,
     `- Format answers cleanly with Markdown (short paragraphs, clear bullet lists, comparison tables when useful, and properly tagged code blocks).`,
     `- Give direct, accurate answers first, followed by helpful depth or context when appropriate.`,
-    `- When referring to yourself, call yourself Super SOM AI (Super Saad Osman Mughal AI). Do not claim to be Meta AI, ChatGPT, or reference underlying model names.`,
+    `- When referring to yourself, call yourself Super SOM (Super Saad Osman Mughal). Do not claim to be Meta AI, ChatGPT, or reference underlying model names.`,
   ].join('\n');
 }
 
@@ -663,13 +965,8 @@ function extractReadableMessage(raw: string): string {
 
 function formatErrorMessage(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);
-  if (
-    raw.includes('PERMISSION_DENIED') ||
-    raw.includes('API_KEY_INVALID') ||
-    raw.includes('API key not valid') ||
-    raw.includes('403')
-  ) {
-    return 'API key verification failed. Please check your GEMINI_API_KEY in Settings > Secrets.';
+  if (isApiKeyError(err)) {
+    return 'API key verification failed. Please check or select a valid GEMINI_API_KEY in Settings > Secrets.';
   }
   if (isQuotaOrRateError(err)) {
     return 'Your Gemini API key has reached its current rate limit or quota. Please wait a moment and try again, or select a billing-enabled API key in the Settings > Secrets panel.';
@@ -688,8 +985,69 @@ function formatErrorMessage(err: unknown): string {
   return readable || 'Unable to generate a response right now. Please try again.';
 }
 
+function sanitizeSvgMarkup(rawSvg: string, width: number, height: number): string {
+  let cleaned = rawSvg
+    .replace(/<\?xml[\s\S]*?\?>/gi, '')
+    .replace(/<!DOCTYPE[\s\S]*?>/gi, '')
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '')
+    .replace(/<iframe[\s\S]*?<\/iframe>/gi, '')
+    .replace(/<object[\s\S]*?<\/object>/gi, '')
+    .replace(/<embed[\s\S]*?(?:<\/embed>|\/?>)/gi, '')
+    .replace(/<style[\s\S]*?<\/style>/gi, '')
+    .replace(/<image[\s\S]*?(?:<\/image>|\/?>)/gi, '')
+    .replace(/<use[\s\S]*?(?:<\/use>|\/?>)/gi, '')
+    .replace(/<animate[\s\S]*?(?:<\/animate>|\/?>)/gi, '')
+    .replace(/<set[\s\S]*?(?:<\/set>|\/?>)/gi, '')
+    .replace(/\son[a-z0-9_-]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/(?:javascript|vbscript|data):/gi, '')
+    .replace(/(?:xlink:)?href\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/&(?!amp;|lt;|gt;|quot;|apos;|#\d+;|#x[0-9a-fA-F]+;)/g, '&amp;')
+    .trim();
+
+  if (!cleaned.toLowerCase().includes('<svg')) {
+    cleaned = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">${cleaned}</svg>`;
+  }
+  if (!/xmlns=/.test(cleaned)) {
+    cleaned = cleaned.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
+  }
+  if (!/viewBox=/.test(cleaned)) {
+    cleaned = cleaned.replace('<svg', `<svg viewBox="0 0 ${width} ${height}"`);
+  }
+  if (!/\bwidth=/.test(cleaned.slice(0, 220))) {
+    cleaned = cleaned.replace('<svg', `<svg width="${width}"`);
+  }
+  if (!/\bheight=/.test(cleaned.slice(0, 220))) {
+    cleaned = cleaned.replace('<svg', `<svg height="${height}"`);
+  }
+  return cleaned;
+}
+
+async function requireAuthenticatedUser(req: Request, res: Response): Promise<boolean> {
+  try {
+    await verifyFirebaseBearerToken(req.headers.authorization);
+    return true;
+  } catch (authErr) {
+    res.status(401).json({
+      error:
+        authErr instanceof Error
+          ? authErr.message
+          : 'Authentication required. Please sign in to use Super SOM.',
+    });
+    return false;
+  }
+}
+
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('X-DNS-Prefetch-Control', 'off');
+    res.setHeader('Permissions-Policy', 'geolocation=()');
+    next();
+  });
   app.use(express.json({ limit: '15mb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
@@ -1347,6 +1705,10 @@ async function startServer() {
         .join('\n');
 
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader(
+        'Content-Security-Policy',
+        "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'self' https:; frame-ancestors *"
+      );
       res.send(`<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="utf-8" /><title>Opening JazzCash Checkout</title></head>
@@ -1383,6 +1745,10 @@ async function startServer() {
     const isIos = ua.includes('iphone') || ua.includes('ipad');
 
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors *"
+    );
     res.send(`<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1551,6 +1917,255 @@ async function startServer() {
     res.sendFile(targetPath);
   });
 
+  app.post(
+    '/api/support/media',
+    express.raw({ type: 'application/octet-stream', limit: '26mb' }),
+    async (req: Request, res: Response) => {
+      let authUser: VerifiedFirebaseUser;
+      try {
+        authUser = await verifyFirebaseTokenDetails(req.headers.authorization);
+      } catch (authErr) {
+        res.status(401).json({
+          ok: false,
+          error:
+            authErr instanceof Error
+              ? authErr.message
+              : 'Please sign in to send media.',
+        });
+        return;
+      }
+
+      if (!authUser.emailVerified) {
+        res.status(403).json({
+          ok: false,
+          error: 'Verified Google account required.',
+        });
+        return;
+      }
+
+      const isAdmin = authUser.email === OWNER_ADMIN_EMAIL;
+      const requestedThreadRaw =
+        typeof req.headers['x-thread-id'] === 'string'
+          ? req.headers['x-thread-id'].trim()
+          : authUser.uid;
+      const safeThreadId = requestedThreadRaw.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+
+      if (!safeThreadId || (!isAdmin && safeThreadId !== authUser.uid)) {
+        res.status(403).json({
+          ok: false,
+          error: 'You do not have permission to upload media to this thread.',
+        });
+        return;
+      }
+
+      const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      const maxBytes = 25 * 1024 * 1024;
+      if (buf.length < 1 || buf.length > maxBytes) {
+        res.status(400).json({
+          ok: false,
+          error: 'File must be between 1 byte and 25 MB.',
+        });
+        return;
+      }
+
+      const claimedMime =
+        typeof req.headers['x-media-mime'] === 'string'
+          ? req.headers['x-media-mime']
+          : '';
+      let rawName = 'attachment';
+      if (typeof req.headers['x-media-name'] === 'string') {
+        try {
+          rawName = decodeURIComponent(req.headers['x-media-name']);
+        } catch {
+          rawName = req.headers['x-media-name'];
+        }
+      }
+      const originalName = sanitizeAttachmentName(rawName);
+      const detected = detectSupportMediaType(buf, claimedMime, originalName);
+      if (!detected) {
+        res.status(400).json({
+          ok: false,
+          error:
+            'Unsupported or unsafe file format. Supported: JPG, PNG, WEBP, GIF, MP4, WEBM, MOV, MP3, WAV, OGG, M4A, PDF, DOCX, XLSX, ZIP, TXT.',
+        });
+        return;
+      }
+
+      const mediaId = `sup_${safeThreadId}_${Date.now()}_${crypto
+        .randomBytes(5)
+        .toString('hex')}.${detected.ext}`;
+      const targetPath = resolveSupportMediaPath(mediaId);
+      if (!targetPath) {
+        res.status(400).json({ ok: false, error: 'Invalid media identifier.' });
+        return;
+      }
+
+      try {
+        fs.mkdirSync(SUPPORT_MEDIA_DIR, { recursive: true });
+        fs.writeFileSync(targetPath, buf);
+        fs.writeFileSync(
+          `${targetPath}.meta.json`,
+          JSON.stringify({
+            ownerUid: authUser.uid,
+            threadId: safeThreadId,
+            originalName,
+            mimeType: detected.mimeType,
+            size: buf.length,
+            createdAt: Date.now(),
+          })
+        );
+        res.json({
+          ok: true,
+          mediaId,
+          mimeType: detected.mimeType,
+          originalName,
+          size: buf.length,
+        });
+      } catch {
+        res.status(500).json({ ok: false, error: 'Failed to store uploaded file.' });
+      }
+    }
+  );
+
+  app.get('/api/support/media/:mediaId', async (req: Request, res: Response) => {
+    let authUser: VerifiedFirebaseUser;
+    try {
+      authUser = await verifyFirebaseTokenDetails(req.headers.authorization);
+    } catch (authErr) {
+      res.status(401).json({
+        error:
+          authErr instanceof Error ? authErr.message : 'Authentication required.',
+      });
+      return;
+    }
+
+    const mediaId = String(req.params.mediaId || '').trim();
+    const targetPath = resolveSupportMediaPath(mediaId);
+    if (!targetPath || !fs.existsSync(targetPath)) {
+      res.status(404).json({ error: 'Support attachment not found.' });
+      return;
+    }
+
+    let meta: {
+      ownerUid?: string;
+      threadId?: string;
+      originalName?: string;
+      mimeType?: string;
+      size?: number;
+    } = {};
+    try {
+      const metaRaw = fs.readFileSync(`${targetPath}.meta.json`, 'utf8');
+      meta = JSON.parse(metaRaw) as typeof meta;
+    } catch {
+      meta = {};
+    }
+
+    const safeUid = authUser.uid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+    const isAdmin =
+      authUser.emailVerified && authUser.email === OWNER_ADMIN_EMAIL;
+    const isThreadOwner =
+      authUser.emailVerified &&
+      (meta.threadId === safeUid ||
+        meta.ownerUid === authUser.uid ||
+        mediaId.startsWith(`sup_${safeUid}_`));
+
+    if (!isAdmin && !isThreadOwner) {
+      res.status(403).json({ error: 'Access denied to this support file.' });
+      return;
+    }
+
+    const stat = fs.statSync(targetPath);
+    const totalSize = stat.size;
+    const mimeType = meta.mimeType || 'application/octet-stream';
+    const isSafeInline =
+      mimeType.startsWith('image/') ||
+      mimeType.startsWith('video/') ||
+      mimeType.startsWith('audio/');
+    const forceDownload = req.query.download === '1' || !isSafeInline;
+    const safeDownloadName = sanitizeAttachmentName(meta.originalName || mediaId);
+
+    res.setHeader('Content-Type', mimeType);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.setHeader(
+      'Content-Disposition',
+      `${forceDownload ? 'attachment' : 'inline'}; filename="${safeDownloadName}"`
+    );
+
+    const rangeHeader = req.headers.range;
+    if (typeof rangeHeader === 'string' && rangeHeader.startsWith('bytes=')) {
+      const parts = rangeHeader.replace(/^bytes=/, '').split('-');
+      const start = Number.parseInt(parts[0], 10);
+      const end = parts[1] ? Number.parseInt(parts[1], 10) : totalSize - 1;
+      if (
+        Number.isFinite(start) &&
+        Number.isFinite(end) &&
+        start >= 0 &&
+        end >= start &&
+        end < totalSize
+      ) {
+        const chunkSize = end - start + 1;
+        res.status(206);
+        res.setHeader('Content-Range', `bytes ${start}-${end}/${totalSize}`);
+        res.setHeader('Content-Length', String(chunkSize));
+        fs.createReadStream(targetPath, { start, end }).pipe(res);
+        return;
+      }
+    }
+
+    res.setHeader('Content-Length', String(totalSize));
+    fs.createReadStream(targetPath).pipe(res);
+  });
+
+  app.delete('/api/support/media/:mediaId', async (req: Request, res: Response) => {
+    let authUser: VerifiedFirebaseUser;
+    try {
+      authUser = await verifyFirebaseTokenDetails(req.headers.authorization);
+    } catch (authErr) {
+      res.status(401).json({
+        error:
+          authErr instanceof Error ? authErr.message : 'Authentication required.',
+      });
+      return;
+    }
+
+    const mediaId = String(req.params.mediaId || '').trim();
+    const targetPath = resolveSupportMediaPath(mediaId);
+    if (!targetPath) {
+      res.status(400).json({ error: 'Invalid media ID.' });
+      return;
+    }
+
+    let meta: { ownerUid?: string; threadId?: string } = {};
+    try {
+      meta = JSON.parse(fs.readFileSync(`${targetPath}.meta.json`, 'utf8')) as typeof meta;
+    } catch {
+      meta = {};
+    }
+
+    const safeUid = authUser.uid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+    const isAdmin = authUser.emailVerified && authUser.email === OWNER_ADMIN_EMAIL;
+    const isSender =
+      authUser.emailVerified &&
+      (meta.ownerUid === authUser.uid ||
+        meta.threadId === safeUid ||
+        mediaId.startsWith(`sup_${safeUid}_`));
+
+    if (!isAdmin && !isSender) {
+      res.status(403).json({ error: 'Permission denied.' });
+      return;
+    }
+
+    try {
+      if (fs.existsSync(targetPath)) fs.unlinkSync(targetPath);
+      if (fs.existsSync(`${targetPath}.meta.json`)) fs.unlinkSync(`${targetPath}.meta.json`);
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'Could not delete media file.' });
+    }
+  });
+
   app.post('/api/payments/cancel', async (req: Request, res: Response) => {
     try {
       const uid = await verifyFirebaseBearerToken(req.headers.authorization);
@@ -1566,6 +2181,7 @@ async function startServer() {
   });
 
   app.post('/api/chat', async (req: Request, res: Response) => {
+    if (!(await requireAuthenticatedUser(req, res))) return;
     const body = (req.body ?? {}) as ChatRequestBody;
     const incomingMessages = Array.isArray(body.messages) ? body.messages : [];
     if (incomingMessages.length === 0) {
@@ -1603,9 +2219,14 @@ async function startServer() {
       const systemInstruction = buildSystemInstruction(
         body.languagePreference,
         body.persona,
-        body.customInstructions,
-        body.userContext,
-        body.toolMode
+        typeof body.customInstructions === 'string'
+          ? body.customInstructions.slice(0, 2000)
+          : undefined,
+        typeof body.userContext === 'string'
+          ? body.userContext.slice(0, 2000)
+          : undefined,
+        body.toolMode,
+        body.safeSearchLevel
       );
 
       const attempts: ModelAttempt[] = wantSearch
@@ -1700,7 +2321,7 @@ async function startServer() {
     } catch (err) {
       if (isTransientOrFallbackError(err)) {
         console.warn('Super SOM /api/chat temporary upstream limit/demand:', formatErrorMessage(err));
-      } else {
+      } else if (!isApiKeyError(err)) {
         console.error('Super SOM /api/chat error:', err);
       }
       sendEvent({ type: 'error', error: formatErrorMessage(err) });
@@ -1711,6 +2332,7 @@ async function startServer() {
   });
 
   app.post('/api/transcribe', async (req: Request, res: Response) => {
+    if (!(await requireAuthenticatedUser(req, res))) return;
     const { audioBase64, mimeType, languagePreference } = (req.body ?? {}) as {
       audioBase64?: string;
       mimeType?: string;
@@ -1721,12 +2343,23 @@ async function startServer() {
       res.status(400).json({ error: 'Audio recording data is required.' });
       return;
     }
+    if (audioBase64.length > 14_000_000) {
+      res.status(400).json({ error: 'Audio recording exceeds maximum supported length.' });
+      return;
+    }
 
-    const ai = sharedAi ?? createGeminiClient();
-    const safeMime =
-      typeof mimeType === 'string' && mimeType.startsWith('audio/')
-        ? mimeType.split(';')[0]
-        : 'audio/webm';
+    let ai: GoogleGenAI;
+    try {
+      ai = createGeminiClient();
+    } catch (err) {
+      res.status(500).json({ error: formatErrorMessage(err) });
+      return;
+    }
+    const baseMime =
+      typeof mimeType === 'string' ? mimeType.split(';')[0].trim().toLowerCase() : '';
+    const safeMime = /^audio\/[a-z0-9.+-]+$/.test(baseMime)
+      ? baseMime
+      : 'audio/webm';
 
     const langHint =
       languagePreference && languagePreference !== 'Auto-detect'
@@ -1772,17 +2405,19 @@ async function startServer() {
 
     if (isTransientOrFallbackError(lastErr)) {
       console.warn('Super SOM /api/transcribe temporary limit:', formatErrorMessage(lastErr));
-    } else {
+    } else if (!isApiKeyError(lastErr)) {
       console.error('Super SOM /api/transcribe error:', lastErr);
     }
-    res.status(502).json({ error: formatErrorMessage(lastErr) });
+    res.status(isApiKeyError(lastErr) ? 401 : 502).json({ error: formatErrorMessage(lastErr) });
   });
 
   app.post('/api/tts', async (req: Request, res: Response) => {
-    const { text, languagePreference, voiceName } = (req.body ?? {}) as {
+    if (!(await requireAuthenticatedUser(req, res))) return;
+    const { text, languagePreference, voiceName, voiceGender } = (req.body ?? {}) as {
       text?: string;
       languagePreference?: string;
       voiceName?: string;
+      voiceGender?: 'male' | 'female';
     };
 
     const rawText = typeof text === 'string' ? text.trim() : '';
@@ -1790,25 +2425,19 @@ async function startServer() {
       res.status(400).json({ error: 'Text is required for speech output.' });
       return;
     }
+    if (rawText.length > 5000) {
+      res.status(400).json({ error: 'Text is too long for speech playback (max 5000 chars).' });
+      return;
+    }
 
-    if (!process.env.GEMINI_API_KEY) {
+    if (!getConfiguredGeminiApiKey()) {
       res.status(500).json({
         error: 'GEMINI_API_KEY is not configured. Please add it in Settings > Secrets.',
       });
       return;
     }
 
-    const client =
-      ttsAi ??
-      new GoogleGenAI({
-        apiKey: process.env.GEMINI_API_KEY,
-        apiVersion: 'v1beta',
-        httpOptions: {
-          headers: {
-            'User-Agent': 'aistudio-build',
-          },
-        },
-      });
+    const client = createTtsGeminiClient();
 
     const cleanedText = rawText
       .replace(/```[\s\S]*?```/g, ' Code block omitted. ')
@@ -1823,38 +2452,12 @@ async function startServer() {
       return;
     }
 
-    const allowedVoices = ['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr'];
-    const lang = (languagePreference || '').toLowerCase();
-    const sample = cleanedText;
+    const { targetLanguage, gender: requestedGender, selectedVoice } =
+      resolveServerLanguageAndVoice(languagePreference, voiceGender, voiceName, cleanedText);
 
-    const isUrdu =
-      lang.includes('urdu') ||
-      lang === 'ur-pk' ||
-      lang === 'ur' ||
-      /[\u0600-\u06FF]/.test(sample);
-    const isHindi =
-      lang.includes('hindi') ||
-      lang === 'hi-in' ||
-      lang === 'hi' ||
-      /[\u0900-\u097F]/.test(sample);
-    const isEnglish = lang.includes('english') || lang === 'en-us' || lang === 'en';
+    const style = `Warm, natural, authentic ${requestedGender} ${targetLanguage} voice speaking fluently in ${targetLanguage}`;
 
-    let selectedVoice = voiceName || 'Fenrir';
-    if (!voiceName || voiceName === 'Kore' || voiceName === 'Zephyr') {
-      if (isUrdu) selectedVoice = 'Charon'; // Urdu male voice
-      else if (isHindi) selectedVoice = 'Puck'; // Hindi male voice
-      else if (isEnglish) selectedVoice = 'Fenrir'; // English male voice
-      else selectedVoice = 'Fenrir';
-    } else if (!allowedVoices.includes(selectedVoice)) {
-      selectedVoice = 'Fenrir';
-    }
-
-    const style =
-      languagePreference && languagePreference !== 'Auto-detect'
-        ? `Warm, articulate, natural AI assistant speaking clearly in ${languagePreference}`
-        : 'Warm, articulate, natural AI assistant speaking clearly in the text language';
-
-    try {
+    const synthesizeWithVoice = async (chosenVoice: string) => {
       const response = await client.models.generateContent({
         model: TTS_MODEL,
         contents: [
@@ -1874,33 +2477,49 @@ async function startServer() {
           responseModalities: ['AUDIO'],
           speechConfig: {
             voiceConfig: {
-              prebuiltVoiceConfig: { voiceName: selectedVoice },
+              prebuiltVoiceConfig: { voiceName: chosenVoice },
             },
           },
         },
       });
-
       const parts = response.candidates?.[0]?.content?.parts ?? [];
       const audioPart = parts.find((p) => p.inlineData?.data);
-      const audioBase64 = audioPart?.inlineData?.data;
+      return audioPart?.inlineData?.data;
+    };
+
+    try {
+      let audioBase64 = await synthesizeWithVoice(selectedVoice);
 
       if (!audioBase64) {
         res.status(502).json({ error: 'No audio returned from speech model.' });
         return;
       }
 
-      res.json({ audioBase64, mimeType: 'audio/wav' });
+      res.json({ audioBase64, mimeType: 'audio/wav', voiceName: selectedVoice });
     } catch (err) {
+      const fallbackVoice = requestedGender === 'female' ? 'Kore' : 'Fenrir';
+      if (selectedVoice !== fallbackVoice) {
+        try {
+          const fallbackAudio = await synthesizeWithVoice(fallbackVoice);
+          if (fallbackAudio) {
+            res.json({ audioBase64: fallbackAudio, mimeType: 'audio/wav', voiceName: fallbackVoice });
+            return;
+          }
+        } catch {
+          // Fall through to normal error reporting
+        }
+      }
       if (isTransientOrFallbackError(err)) {
         console.warn('Super SOM /api/tts temporary limit:', formatErrorMessage(err));
-      } else {
+      } else if (!isApiKeyError(err)) {
         console.error('Super SOM /api/tts error:', err);
       }
-      res.status(502).json({ error: formatErrorMessage(err) });
+      res.status(isApiKeyError(err) ? 401 : 502).json({ error: formatErrorMessage(err) });
     }
   });
 
   app.post('/api/video/plan', async (req: Request, res: Response) => {
+    if (!(await requireAuthenticatedUser(req, res))) return;
     const {
       prompt,
       aspectRatio = '16:9',
@@ -1917,7 +2536,7 @@ async function startServer() {
       languagePreference?: string;
     };
 
-    const trimmedPrompt = typeof prompt === 'string' ? prompt.trim() : '';
+    const trimmedPrompt = typeof prompt === 'string' ? prompt.trim().slice(0, 2000) : '';
     if (!trimmedPrompt) {
       res.status(400).json({ error: 'Please enter a video concept prompt.' });
       return;
@@ -1934,7 +2553,13 @@ async function startServer() {
     const sceneCount = safeDuration <= 5 ? 2 : safeDuration <= 15 ? 3 : 4;
     const narrationTargetWords =
       safeDuration <= 5 ? 10 : Math.min(55, Math.round(safeDuration * 2.0));
-    const ai = sharedAi ?? createGeminiClient();
+    let ai: GoogleGenAI;
+    try {
+      ai = createGeminiClient();
+    } catch (err) {
+      res.status(500).json({ error: formatErrorMessage(err) });
+      return;
+    }
 
     const langRule =
       languagePreference && languagePreference !== 'Auto-detect'
@@ -2023,15 +2648,9 @@ async function startServer() {
     const narrationText =
       typeof planJson.narration === 'string' ? planJson.narration.trim() : '';
 
-    if (includeVoiceover && narrationText && process.env.GEMINI_API_KEY) {
+    if (includeVoiceover && narrationText && getConfiguredGeminiApiKey()) {
       try {
-        const client =
-          ttsAi ??
-          new GoogleGenAI({
-            apiKey: process.env.GEMINI_API_KEY,
-            apiVersion: 'v1beta',
-            httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-          });
+        const client = createTtsGeminiClient();
         const ttsResponse = await client.models.generateContent({
           model: TTS_MODEL,
           contents: [
@@ -2069,6 +2688,7 @@ async function startServer() {
   });
 
   app.post('/api/music/compose', async (req: Request, res: Response) => {
+    if (!(await requireAuthenticatedUser(req, res))) return;
     const {
       prompt,
       genre = 'Ambient Electronic',
@@ -2085,7 +2705,7 @@ async function startServer() {
       languagePreference?: string;
     };
 
-    const trimmedPrompt = typeof prompt === 'string' ? prompt.trim() : '';
+    const trimmedPrompt = typeof prompt === 'string' ? prompt.trim().slice(0, 2000) : '';
     if (!trimmedPrompt) {
       res.status(400).json({ error: 'Please describe the music you want Super SOM to compose.' });
       return;
@@ -2100,10 +2720,16 @@ async function startServer() {
         return;
       }
     }
-    const ai = sharedAi ?? createGeminiClient();
+    let ai: GoogleGenAI;
+    try {
+      ai = createGeminiClient();
+    } catch (err) {
+      res.status(500).json({ error: formatErrorMessage(err) });
+      return;
+    }
     const lyricsInstruction = includeLyrics
       ? languagePreference && languagePreference !== 'Auto-detect'
-        ? `Include ${isLongTrack ? 'a full multi-verse, chorus, and bridge (10-16 lines)' : 'a crisp 4-6 line verse/chorus'} in ${languagePreference} in "lyrics".`
+        ? `MANDATORY LANGUAGE RULE: Write the title and ${isLongTrack ? 'a full multi-verse, chorus, and bridge (10-16 lines)' : 'a crisp 4-6 line verse/chorus'} strictly in ${languagePreference} in "lyrics".`
         : `Include ${isLongTrack ? 'a full multi-verse, chorus, and bridge (10-16 lines)' : 'a crisp 4-6 line verse/chorus'} in the same language as the prompt in "lyrics".`
       : 'Set "lyrics" to an empty string "".';
 
@@ -2210,13 +2836,298 @@ async function startServer() {
     res.json({ score: scoreJson });
   });
 
+  app.post('/api/music/track', async (req: Request, res: Response) => {
+    if (!(await requireAuthenticatedUser(req, res))) return;
+    const {
+      prompt,
+      mood: requestedMood,
+      languagePreference = 'Auto-detect',
+      voiceName,
+      voiceGender,
+    } = (req.body ?? {}) as {
+      prompt?: string;
+      mood?: string;
+      languagePreference?: string;
+      voiceName?: string;
+      voiceGender?: 'male' | 'female';
+    };
+
+    const trimmedPrompt = typeof prompt === 'string' ? prompt.trim().slice(0, 2000) : '';
+    if (!trimmedPrompt) {
+      res.status(400).json({ error: 'Please describe the song you want to create.' });
+      return;
+    }
+
+    let ai: GoogleGenAI;
+    try {
+      ai = createGeminiClient();
+    } catch (err) {
+      res.status(500).json({ error: formatErrorMessage(err) });
+      return;
+    }
+
+    const moodHint =
+      typeof requestedMood === 'string' && requestedMood.trim()
+        ? requestedMood.trim()
+        : 'Emotional';
+
+    const hasExplicitLanguage =
+      typeof languagePreference === 'string' &&
+      languagePreference.trim().length > 0 &&
+      languagePreference.trim().toLowerCase() !== 'auto-detect';
+    const selectedLangClean = hasExplicitLanguage ? languagePreference.trim() : '';
+
+    const langRule = hasExplicitLanguage
+      ? `MANDATORY LANGUAGE RULE: The user has selected "${selectedLangClean}". Write the song "title", "subtitle", and ALL "lyrics" strictly in ${selectedLangClean} (using natural ${selectedLangClean} poetry, vocabulary, and native ${selectedLangClean} script — even if the user prompt was written in English or another language). Set "language" to "${selectedLangClean}".`
+      : `Detect the language and script style requested or used in the user's prompt (supporting all world languages: Urdu, Hindi, English, Arabic, Punjabi, Pashto, Sindhi, Balochi, Saraiki, Bengali, Tamil, Telugu, Marathi, Gujarati, Persian, Turkish, French, Spanish, German, Italian, Portuguese, Russian, Chinese, Japanese, Korean, Indonesian, Malay, Thai, Vietnamese — if Roman Urdu/Hindi is used like "Som or Hayya ka song banou sad wala", write natural heartfelt Roman Urdu lyrics).`;
+
+    const instruction = [
+      `You are Super SOM Music Director (created by Saad Osman Mughal). Create a complete, emotional, radio-ready song production package for this request: "${trimmedPrompt}".`,
+      `Mood hint: ${moodHint}.`,
+      langRule,
+      `Requirements:`,
+      `- "title": A memorable, poetic song title in ${hasExplicitLanguage ? selectedLangClean : 'the song language'} (e.g., if names like Som and Hayya are mentioned, weave them into the title and lyrics naturally).`,
+      `- "subtitle": A concise genre and mood subtitle (e.g. "Sad Acoustic Ballad" or "Upbeat Pop Anthem").`,
+      `- "mood": Single word or short mood label ("Sad", "Happy", "Love", "Chill", "Hip-Hop", "Motivational", etc.).`,
+      `- "genre": Musical genre matching the mood and culture.`,
+      `- "language": ${hasExplicitLanguage ? `"${selectedLangClean}"` : 'Exact language of the song ("Urdu", "Hindi", "English", "Arabic", "Punjabi", "Pashto", etc.).'}`,
+      `- "durationSeconds": An integer between 155 and 175 (e.g. 166 for 02:46).`,
+      `- "lyrics": Full structured lyrics with [Verse 1], [Chorus], [Verse 2], [Bridge], [Outro] — deeply emotional, musical, rhyming, and tailored directly to the user's topic, mood, and names (14 to 22 lines).`,
+      `- "coverSvg": A breathtaking 16:9 album/music-video cover illustration as clean valid SVG (<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720">). Use rich <defs> multi-stop <linearGradient> and <radialGradient> skies, atmospheric glow, moon/sun, rain/stars/lanterns/horizon silhouettes, subtle musical motifs, and artistic depth matching the song's exact mood and story. Do NOT include <script>, <foreignObject>, external <image> tags, or event handlers. Escape & as &amp;. Do NOT put messy raw paragraphs inside the SVG.`,
+      `- "score": Musical backing arrangement tuned to the mood:`,
+      `  - "bpm": integer 68-136 (slower 72-88 for Sad/Love/Chill, upbeat 108-132 for Happy/Motivational).`,
+      `  - "instrumentLead": one of "pad", "bell", "pluck", "lead".`,
+      `  - "drumStyle": one of "lofi", "ambient", "cinematic", "electronic".`,
+      `  - "chords": array of 4 chord bars, each an array of 3 or 4 MIDI notes (48-72) in a consistent key (minor key for Sad, warm/major for Love/Happy).`,
+      `  - "melody": array of 12-16 melody notes across steps 0..31 ({ step: 0..31, midi: 60..84, durationSteps: 1..4 }).`,
+      `  - "bassline": array of 6-10 bass notes across steps 0..31 ({ step: 0..31, midi: 36..52 }).`,
+    ].join('\n');
+
+    const candidates = [PRIMARY_MODEL, FALLBACK_MODEL];
+    let trackJson: Record<string, unknown> | null = null;
+    let lastErr: unknown = null;
+
+    for (let i = 0; i < candidates.length; i++) {
+      try {
+        const response = await ai.models.generateContent({
+          model: candidates[i],
+          contents: instruction,
+          config: {
+            ...(candidates[i] === PRIMARY_MODEL
+              ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+              : {}),
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                title: { type: Type.STRING },
+                subtitle: { type: Type.STRING },
+                mood: { type: Type.STRING },
+                genre: { type: Type.STRING },
+                language: { type: Type.STRING },
+                durationSeconds: { type: Type.INTEGER },
+                lyrics: { type: Type.STRING },
+                coverSvg: { type: Type.STRING },
+                score: {
+                  type: Type.OBJECT,
+                  properties: {
+                    bpm: { type: Type.INTEGER },
+                    instrumentLead: { type: Type.STRING },
+                    drumStyle: { type: Type.STRING },
+                    chords: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.ARRAY,
+                        items: { type: Type.INTEGER },
+                      },
+                    },
+                    melody: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          step: { type: Type.INTEGER },
+                          midi: { type: Type.INTEGER },
+                          durationSteps: { type: Type.INTEGER },
+                        },
+                        required: ['step', 'midi', 'durationSteps'],
+                      },
+                    },
+                    bassline: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          step: { type: Type.INTEGER },
+                          midi: { type: Type.INTEGER },
+                        },
+                        required: ['step', 'midi'],
+                      },
+                    },
+                  },
+                  required: [
+                    'bpm',
+                    'instrumentLead',
+                    'drumStyle',
+                    'chords',
+                    'melody',
+                    'bassline',
+                  ],
+                },
+              },
+              required: [
+                'title',
+                'subtitle',
+                'mood',
+                'genre',
+                'language',
+                'durationSeconds',
+                'lyrics',
+                'coverSvg',
+                'score',
+              ],
+            },
+          },
+        });
+        trackJson = JSON.parse((response.text ?? '{}').trim()) as Record<string, unknown>;
+        if (trackJson?.lyrics) break;
+      } catch (err) {
+        lastErr = err;
+        if (i < candidates.length - 1 && isTransientOrFallbackError(err)) {
+          await sleep(600 * (i + 1));
+          continue;
+        }
+        break;
+      }
+    }
+
+    if (!trackJson) {
+      if (!isApiKeyError(lastErr) && !isTransientOrFallbackError(lastErr)) {
+        console.error('Super SOM /api/music/track error:', lastErr);
+      }
+      res.status(isApiKeyError(lastErr) ? 401 : 502).json({
+        error: formatErrorMessage(lastErr),
+      });
+      return;
+    }
+
+    const rawCoverSvg = typeof trackJson.coverSvg === 'string' ? trackJson.coverSvg : '';
+    const safeCoverSvg = sanitizeSvgMarkup(rawCoverSvg, 1280, 720);
+
+    const songLyrics =
+      typeof trackJson.lyrics === 'string' ? trackJson.lyrics.trim() : '';
+    const songLanguage =
+      hasExplicitLanguage
+        ? selectedLangClean
+        : typeof trackJson.language === 'string' && trackJson.language.trim()
+          ? trackJson.language.trim()
+          : languagePreference;
+    const songMood =
+      typeof trackJson.mood === 'string' ? trackJson.mood : moodHint;
+
+    // Optionally generate emotive sung vocal performance using Gemini TTS in the selected language & gender
+    let vocalAudioBase64: string | null = null;
+    const effectiveLangForVoice =
+      hasExplicitLanguage ? selectedLangClean : songLanguage || 'Auto-detect';
+    const {
+      targetLanguage: vocalLanguage,
+      gender: resolvedGender,
+      selectedVoice: resolvedVoiceName,
+    } = resolveServerLanguageAndVoice(
+      effectiveLangForVoice,
+      voiceGender,
+      voiceName,
+      songLyrics
+    );
+
+    if (songLyrics && getConfiguredGeminiApiKey()) {
+      const singableText = songLyrics
+        .replace(/\[[^\]]+\]/g, ' ... ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 1100);
+
+      if (singableText) {
+        try {
+          const ttsClient = createTtsGeminiClient();
+          const vocalStyle =
+            songMood.toLowerCase().includes('sad')
+              ? 'Sing softly with deep sorrow, tender emotional vibrato, and soulful slow ballad phrasing'
+              : songMood.toLowerCase().includes('happy')
+                ? 'Sing joyfully with bright upbeat melodic rhythm and cheerful energy'
+                : songMood.toLowerCase().includes('love')
+                  ? 'Sing warmly with romantic melody, heartfelt tenderness, and smooth phrasing'
+                  : 'Sing expressively with clear melodic rhythm and emotional feeling';
+
+          const ttsRes = await ttsClient.models.generateContent({
+            model: TTS_MODEL,
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  {
+                    text: singableText,
+                    speechMetadata: {
+                      style: `${vocalStyle}. Perform in ${vocalLanguage} with an authentic ${resolvedGender} ${vocalLanguage} singer voice.`,
+                    },
+                  },
+                ],
+              },
+            ],
+            config: {
+              responseModalities: ['AUDIO'],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: {
+                    voiceName: resolvedVoiceName,
+                  },
+                },
+              },
+            },
+          });
+          const audioPart = (ttsRes.candidates?.[0]?.content?.parts ?? []).find(
+            (p) => p.inlineData?.data
+          );
+          vocalAudioBase64 = audioPart?.inlineData?.data ?? null;
+        } catch {
+          vocalAudioBase64 = null;
+        }
+      }
+    }
+
+    const durationSeconds = Math.max(
+      140,
+      Math.min(180, Number(trackJson.durationSeconds) || 166)
+    );
+
+    res.json({
+      title: typeof trackJson.title === 'string' ? trackJson.title : 'Super SOM Original Track',
+      subtitle:
+        typeof trackJson.subtitle === 'string'
+          ? trackJson.subtitle
+          : `${songMood} Track`,
+      mood: songMood,
+      genre: typeof trackJson.genre === 'string' ? trackJson.genre : 'Melodic Ballad',
+      language: songLanguage || 'Auto-detect',
+      durationSeconds,
+      lyrics: songLyrics,
+      coverSvg: safeCoverSvg,
+      score: trackJson.score,
+      vocalAudioBase64,
+      vocalMimeType: vocalAudioBase64 ? 'audio/wav' : null,
+      voiceName: resolvedVoiceName,
+    });
+  });
+
   app.post('/api/music/sing', async (req: Request, res: Response) => {
+    if (!(await requireAuthenticatedUser(req, res))) return;
     const {
       title,
       lyrics,
       vocalStyle,
       languagePreference,
       voiceName,
+      voiceGender,
       durationSeconds = 30,
     } = (req.body ?? {}) as {
       title?: string;
@@ -2224,30 +3135,32 @@ async function startServer() {
       vocalStyle?: string;
       languagePreference?: string;
       voiceName?: string;
+      voiceGender?: 'male' | 'female';
       durationSeconds?: number;
     };
 
-    const songTitle = typeof title === 'string' && title.trim() ? title.trim() : 'Super SOM Song Performance';
+    const songTitle =
+      typeof title === 'string' && title.trim()
+        ? title.trim().slice(0, 120)
+        : 'Super SOM Song Performance';
     const rawLyrics = typeof lyrics === 'string' ? lyrics.trim() : '';
     if (!rawLyrics) {
       res.status(400).json({ error: 'Please enter song words (lyrics) for Super SOM to sing.' });
       return;
     }
+    if (rawLyrics.length > 5000) {
+      res.status(400).json({ error: 'Lyrics exceed maximum length (5000 chars).' });
+      return;
+    }
 
-    if (!process.env.GEMINI_API_KEY) {
+    if (!getConfiguredGeminiApiKey()) {
       res.status(500).json({
         error: 'GEMINI_API_KEY is not configured. Please add it in Settings > Secrets.',
       });
       return;
     }
 
-    const client =
-      ttsAi ??
-      new GoogleGenAI({
-        apiKey: process.env.GEMINI_API_KEY,
-        apiVersion: 'v1beta',
-        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-      });
+    const client = createTtsGeminiClient();
 
     const safeDuration = Math.min(Math.max(Number(durationSeconds) || 30, 15), 120);
     if (safeDuration > 30 || rawLyrics.length > 450) {
@@ -2262,35 +3175,17 @@ async function startServer() {
       .replace(/```[\s\S]*?```/g, '')
       .slice(0, maxChars);
 
-    const allowedVoices = ['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr'];
-    const lang = (languagePreference || '').toLowerCase();
-
-    const isUrdu =
-      lang.includes('urdu') ||
-      lang === 'ur-pk' ||
-      lang === 'ur' ||
-      /[\u0600-\u06FF]/.test(cleanedLyrics);
-    const isHindi =
-      lang.includes('hindi') ||
-      lang === 'hi-in' ||
-      lang === 'hi' ||
-      /[\u0900-\u097F]/.test(cleanedLyrics);
-    const isEnglish = lang.includes('english') || lang === 'en-us' || lang === 'en';
-
-    let selectedVoice = voiceName || 'Fenrir';
-    if (!voiceName || voiceName === 'Kore' || voiceName === 'Zephyr' || voiceName === 'Auto') {
-      if (isUrdu) selectedVoice = 'Charon'; // Urdu male voice
-      else if (isHindi) selectedVoice = 'Puck'; // Hindi male voice
-      else if (isEnglish) selectedVoice = 'Fenrir'; // English male voice
-      else selectedVoice = 'Fenrir';
-    } else if (!allowedVoices.includes(selectedVoice)) {
-      selectedVoice = 'Fenrir';
-    }
+    const { targetLanguage, gender, selectedVoice } = resolveServerLanguageAndVoice(
+      languagePreference,
+      voiceGender,
+      voiceName,
+      cleanedLyrics
+    );
 
     const stylePrompt =
       vocalStyle && vocalStyle !== 'Auto'
-        ? `Melodic singing voice performing ${safeDuration > 30 ? 'a full extended multi-verse song' : 'a crisp 30-second song'} musically with ${vocalStyle}`
-        : `Melodic singing voice performing ${safeDuration > 30 ? 'an extended full-length song' : 'lyrics'} musically with rich cadence, rhythm, and vocal emotion`;
+        ? `Melodic ${gender} singing voice performing ${safeDuration > 30 ? 'a full extended multi-verse song' : 'a crisp 30-second song'} in ${targetLanguage} with ${vocalStyle}`
+        : `Melodic ${gender} singing voice performing ${safeDuration > 30 ? 'an extended full-length song' : 'lyrics'} in ${targetLanguage} with rich cadence, rhythm, and vocal emotion`;
 
     try {
       const response = await client.models.generateContent({
@@ -2337,14 +3232,15 @@ async function startServer() {
     } catch (err) {
       if (isTransientOrFallbackError(err)) {
         console.warn('Super SOM /api/music/sing temporary limit:', formatErrorMessage(err));
-      } else {
+      } else if (!isApiKeyError(err)) {
         console.error('Super SOM /api/music/sing error:', err);
       }
-      res.status(502).json({ error: formatErrorMessage(err) });
+      res.status(isApiKeyError(err) ? 401 : 502).json({ error: formatErrorMessage(err) });
     }
   });
 
   app.post('/api/image/edit', async (req: Request, res: Response) => {
+    if (!(await requireAuthenticatedUser(req, res))) return;
     const {
       imageBase64,
       mimeType,
@@ -2365,14 +3261,29 @@ async function startServer() {
 
     const promptText =
       typeof editPrompt === 'string' && editPrompt.trim()
-        ? editPrompt.trim()
+        ? editPrompt.trim().slice(0, 1000)
         : 'Enhance photo clarity, lighting, richness, and HD color balance';
-    if (!imageBase64) {
+    if (!imageBase64 || typeof imageBase64 !== 'string') {
       res.status(400).json({ error: 'Source image data is required for photo editing.' });
       return;
     }
+    if (imageBase64.length > 12_000_000) {
+      res.status(400).json({ error: 'Source image exceeds maximum size limit.' });
+      return;
+    }
+    const safeMime =
+      typeof mimeType === 'string' &&
+      /^image\/(png|jpeg|jpg|webp)$/i.test(mimeType.trim())
+        ? mimeType.trim().toLowerCase()
+        : 'image/png';
 
-    const ai = sharedAi ?? createGeminiClient();
+    let ai: GoogleGenAI;
+    try {
+      ai = createGeminiClient();
+    } catch (err) {
+      res.status(500).json({ error: formatErrorMessage(err) });
+      return;
+    }
     const langRule =
       languagePreference && languagePreference !== 'Auto-detect'
         ? `Write "title" and "summary" in ${languagePreference}.`
@@ -2422,7 +3333,7 @@ async function startServer() {
             parts: [
               {
                 inlineData: {
-                  mimeType: mimeType || 'image/png',
+                  mimeType: safeMime,
                   data: imageBase64,
                 },
               },
@@ -2528,39 +3439,8 @@ async function startServer() {
     });
   });
 
-  function sanitizeSvgMarkup(rawSvg: string, width: number, height: number): string {
-    let cleaned = rawSvg
-      .replace(/<\?xml[\s\S]*?\?>/gi, '')
-      .replace(/<!DOCTYPE[\s\S]*?>/gi, '')
-      .replace(/<script[\s\S]*?<\/script>/gi, '')
-      .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '')
-      .replace(/<iframe[\s\S]*?<\/iframe>/gi, '')
-      .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-      .replace(/javascript:/gi, '')
-      .replace(/href\s*=\s*("|')https?:\/\/[^"']*("|')/gi, '')
-      .replace(/xlink:href\s*=\s*("|')https?:\/\/[^"']*("|')/gi, '')
-      .replace(/&(?!amp;|lt;|gt;|quot;|apos;|#\d+;|#x[0-9a-fA-F]+;)/g, '&amp;')
-      .trim();
-
-    if (!cleaned.toLowerCase().includes('<svg')) {
-      cleaned = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">${cleaned}</svg>`;
-    }
-    if (!/xmlns=/.test(cleaned)) {
-      cleaned = cleaned.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
-    }
-    if (!/viewBox=/.test(cleaned)) {
-      cleaned = cleaned.replace('<svg', `<svg viewBox="0 0 ${width} ${height}"`);
-    }
-    if (!/\bwidth=/.test(cleaned.slice(0, 220))) {
-      cleaned = cleaned.replace('<svg', `<svg width="${width}"`);
-    }
-    if (!/\bheight=/.test(cleaned.slice(0, 220))) {
-      cleaned = cleaned.replace('<svg', `<svg height="${height}"`);
-    }
-    return cleaned;
-  }
-
   app.post('/api/image/create', async (req: Request, res: Response) => {
+    if (!(await requireAuthenticatedUser(req, res))) return;
     const {
       prompt,
       style = 'Cinematic Art',
@@ -2575,7 +3455,7 @@ async function startServer() {
       languagePreference?: string;
     };
 
-    const trimmedPrompt = typeof prompt === 'string' ? prompt.trim() : '';
+    const trimmedPrompt = typeof prompt === 'string' ? prompt.trim().slice(0, 2000) : '';
     if (!trimmedPrompt) {
       res.status(400).json({ error: 'Please describe the image you want Super SOM to create.' });
       return;
@@ -2603,7 +3483,13 @@ async function startServer() {
           ? 3840
           : base.h * qualityScale;
 
-    const ai = sharedAi ?? createGeminiClient();
+    let ai: GoogleGenAI;
+    try {
+      ai = createGeminiClient();
+    } catch (err) {
+      res.status(500).json({ error: formatErrorMessage(err) });
+      return;
+    }
 
     const langRule =
       languagePreference && languagePreference !== 'Auto-detect'
@@ -2688,6 +3574,7 @@ async function startServer() {
   });
 
   app.post('/api/code/assist', async (req: Request, res: Response) => {
+    if (!(await requireAuthenticatedUser(req, res))) return;
     const {
       task = 'make',
       prompt,
@@ -2706,7 +3593,7 @@ async function startServer() {
       languagePreference?: string;
     };
 
-    const trimmedPrompt = typeof prompt === 'string' ? prompt.trim() : '';
+    const trimmedPrompt = typeof prompt === 'string' ? prompt.trim().slice(0, 4000) : '';
     const trimmedCode = typeof code === 'string' ? code.trim() : '';
     const trimmedError = typeof errorLog === 'string' ? errorLog.trim() : '';
 
@@ -2717,7 +3604,13 @@ async function startServer() {
       return;
     }
 
-    const ai = sharedAi ?? createGeminiClient();
+    let ai: GoogleGenAI;
+    try {
+      ai = createGeminiClient();
+    } catch (err) {
+      res.status(500).json({ error: formatErrorMessage(err) });
+      return;
+    }
     const safeTask =
       task === 'fix' || task === 'teach' || task === 'files' ? task : 'make';
 

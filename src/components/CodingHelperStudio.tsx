@@ -20,6 +20,7 @@ import {
   Upload,
   Wrench,
 } from 'lucide-react';
+import { auth } from '../firebase';
 import { MarkdownContent } from './MarkdownContent';
 import { createProjectZipBlob } from '../lib/zipBuilder';
 import {
@@ -337,9 +338,14 @@ export function CodingHelperStudio({
     setShowLivePreview(false);
 
     try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (auth.currentUser) {
+        const idToken = await auth.currentUser.getIdToken();
+        headers.Authorization = `Bearer ${idToken}`;
+      }
       const res = await fetch('/api/code/assist', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           task,
           prompt: prompt.trim(),

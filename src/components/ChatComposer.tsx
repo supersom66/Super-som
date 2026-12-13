@@ -29,16 +29,20 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { auth } from '../firebase';
 import { AvatarModal } from './AvatarModal';
 import { CameraCaptureModal } from './CameraCaptureModal';
 import { DrivePickerModal } from './DrivePickerModal';
 import {
   CHAT_PERSONAS,
+  QUICK_VOICE_LANGUAGES,
   SUPPORTED_LANGUAGES,
   type ChatAttachment,
   type ChatImage,
   type ChatPersonaId,
   type ChatToolMode,
+  type FitaVoiceName,
+  type VoiceGender,
 } from '../types/chat';
 
 interface ChatComposerProps {
@@ -46,8 +50,12 @@ interface ChatComposerProps {
   useWebSearch: boolean;
   voiceReplyEnabled: boolean;
   languagePreference: string;
+  voiceGender: VoiceGender;
+  voiceName: FitaVoiceName;
   persona: ChatPersonaId;
   toolMode: ChatToolMode;
+  onChangeLanguage: (language: string) => void;
+  onChangeVoiceGender: (gender: VoiceGender) => void;
   onChangePersona: (persona: ChatPersonaId) => void;
   onChangeToolMode: (mode: ChatToolMode) => void;
   onOpenVoiceMode: () => void;
@@ -187,8 +195,12 @@ export function ChatComposer({
   useWebSearch,
   voiceReplyEnabled,
   languagePreference,
+  voiceGender,
+  voiceName,
   persona,
   toolMode,
+  onChangeLanguage,
+  onChangeVoiceGender,
   onChangePersona,
   onChangeToolMode,
   onOpenVoiceMode,
@@ -486,9 +498,14 @@ export function ChatComposer({
         setIsTranscribing(true);
         try {
           const audioBase64 = await blobToBase64(blob);
+          const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+          if (auth.currentUser) {
+            const idToken = await auth.currentUser.getIdToken();
+            headers.Authorization = `Bearer ${idToken}`;
+          }
           const res = await fetch('/api/transcribe', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers,
             body: JSON.stringify({
               audioBase64,
               mimeType: recordedType,
@@ -563,6 +580,73 @@ export function ChatComposer({
             </button>
           </div>
         )}
+
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2 px-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <select
+              aria-label="Language"
+              value={languagePreference}
+              onChange={(e) => onChangeLanguage(e.target.value)}
+              className="h-7 max-w-[165px] cursor-pointer rounded-lg border border-indigo-400/25 bg-[#0D132E] px-2 text-[11px] font-semibold text-slate-100 focus:border-indigo-400/60 focus:outline-none"
+            >
+              {SUPPORTED_LANGUAGES.map((lang) => (
+                <option key={lang.label} value={lang.label}>
+                  {lang.label === 'Auto-detect'
+                    ? 'Auto-detect (All)'
+                    : `${lang.label} — ${lang.nativeName}`}
+                </option>
+              ))}
+            </select>
+            <div className="hidden items-center gap-1 md:flex">
+              {QUICK_VOICE_LANGUAGES.map((lang) => (
+                <button
+                  key={lang}
+                  type="button"
+                  onClick={() => onChangeLanguage(lang)}
+                  className={`h-7 rounded-lg px-2 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                    languagePreference === lang
+                      ? 'bg-indigo-600 text-white shadow-sm'
+                      : 'border border-indigo-400/15 bg-[#0D132E] text-slate-300 hover:border-indigo-400/45 hover:text-white'
+                  }`}
+                >
+                  {lang}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => onChangeVoiceGender('male')}
+              aria-pressed={voiceGender === 'male'}
+              title={`${languagePreference} Male voice (${voiceName})`}
+              className={`h-7 rounded-lg px-2.5 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                voiceGender === 'male'
+                  ? 'border border-sky-400/60 bg-sky-500/25 text-sky-100'
+                  : 'border border-indigo-400/20 bg-[#0D132E] text-slate-300 hover:text-white'
+              }`}
+            >
+              Male
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeVoiceGender('female')}
+              aria-pressed={voiceGender === 'female'}
+              title={`${languagePreference} Female voice (${voiceName})`}
+              className={`h-7 rounded-lg px-2.5 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                voiceGender === 'female'
+                  ? 'border border-violet-400/60 bg-violet-500/25 text-violet-100'
+                  : 'border border-indigo-400/20 bg-[#0D132E] text-slate-300 hover:text-white'
+              }`}
+            >
+              Female
+            </button>
+            <span className="hidden pl-1 text-[10px] font-mono text-slate-400 sm:inline">
+              {voiceName}
+            </span>
+          </div>
+        </div>
 
         <div className="rounded-3xl border border-indigo-400/25 bg-[#0D132E]/95 p-3 shadow-lg shadow-indigo-950/50 transition-all focus-within:border-indigo-400/55 focus-within:shadow-indigo-900/35">
           {/* Active Mode & Attachments Row */}

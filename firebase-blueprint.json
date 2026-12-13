@@ -345,6 +345,251 @@
         }
       },
       "required": ["ownerId", "conversationId", "role", "text", "hasImage", "isError", "seq", "createdAt"]
+    },
+    "SupportThread": {
+      "title": "SupportThread",
+      "description": "WhatsApp-style 1-to-1 support conversation thread between a user and Admin Talha.",
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Deterministic thread identifier matching userId."
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the user."
+        },
+        "userName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120,
+          "description": "Display name of the user."
+        },
+        "userEmail": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160,
+          "description": "Email address of the user."
+        },
+        "userPhotoURL": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 512,
+          "description": "Avatar URL of the user."
+        },
+        "lastMessagePreview": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 240,
+          "description": "Preview text of the latest support message."
+        },
+        "lastMessageType": {
+          "type": "string",
+          "enum": ["text", "image", "video", "voice", "document", "sticker", "deleted"],
+          "description": "Kind of the latest message."
+        },
+        "lastMessageAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest message."
+        },
+        "lastSenderRole": {
+          "type": "string",
+          "enum": ["", "user", "admin"],
+          "description": "Role of sender of the latest message."
+        },
+        "userUnreadCount": {
+          "type": "integer",
+          "description": "Unread message count for the user."
+        },
+        "adminUnreadCount": {
+          "type": "integer",
+          "description": "Unread message count for Admin Talha."
+        },
+        "userOnline": {
+          "type": "boolean",
+          "description": "Whether the user is currently active in support chat."
+        },
+        "userLastActiveAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last active timestamp of the user."
+        },
+        "userTyping": {
+          "type": "boolean",
+          "description": "Whether the user is typing."
+        },
+        "adminOnline": {
+          "type": "boolean",
+          "description": "Whether Admin Talha is online."
+        },
+        "adminLastActiveAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last active timestamp of Admin Talha."
+        },
+        "adminTyping": {
+          "type": "boolean",
+          "description": "Whether Admin Talha is typing."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when thread was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when thread was last updated."
+        }
+      },
+      "required": [
+        "threadId",
+        "userId",
+        "userName",
+        "userEmail",
+        "userPhotoURL",
+        "lastMessagePreview",
+        "lastMessageType",
+        "lastMessageAt",
+        "lastSenderRole",
+        "userUnreadCount",
+        "adminUnreadCount",
+        "userOnline",
+        "userLastActiveAt",
+        "userTyping",
+        "adminOnline",
+        "adminLastActiveAt",
+        "adminTyping",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SupportMessage": {
+      "title": "SupportMessage",
+      "description": "WhatsApp-style support chat message supporting text, photo, video, voice note, document, sticker, reply, receipts, and delete.",
+      "type": "object",
+      "properties": {
+        "messageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique message identifier."
+        },
+        "threadId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent support thread ID."
+        },
+        "senderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the message sender."
+        },
+        "senderRole": {
+          "type": "string",
+          "enum": ["user", "admin"],
+          "description": "Sender role."
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120,
+          "description": "Display name of sender."
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["text", "image", "video", "voice", "document", "sticker"],
+          "description": "Message payload kind."
+        },
+        "text": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 8000,
+          "description": "Message body or photo/video caption."
+        },
+        "mediaId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160,
+          "pattern": "^[a-zA-Z0-9_.\\-]{0,160}$",
+          "description": "Authenticated backend media identifier."
+        },
+        "mediaMimeType": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120,
+          "description": "MIME type of uploaded attachment."
+        },
+        "mediaName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 180,
+          "description": "Original filename of uploaded media or document."
+        },
+        "mediaSize": {
+          "type": "integer",
+          "description": "File size in bytes."
+        },
+        "voiceDurationSec": {
+          "type": "integer",
+          "description": "Duration in seconds for voice notes."
+        },
+        "stickerId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]{0,64}$",
+          "description": "Built-in sticker identifier."
+        },
+        "replyTo": {
+          "type": "object",
+          "description": "Quoted message metadata when replying."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["sent", "delivered", "seen"],
+          "description": "WhatsApp delivery receipt state."
+        },
+        "deleted": {
+          "type": "boolean",
+          "description": "Whether message was deleted for everyone."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "messageId",
+        "threadId",
+        "senderId",
+        "senderRole",
+        "senderName",
+        "kind",
+        "text",
+        "status",
+        "deleted",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -363,6 +608,14 @@
     "/users/{userId}/conversations/{conversationId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/ChatMessage" },
       "description": "Ordered messages belonging to a user's conversation."
+    },
+    "/supportThreads/{threadId}": {
+      "schema": { "$ref": "#/entities/SupportThread" },
+      "description": "WhatsApp-style support conversation threads indexed by user UID."
+    },
+    "/supportThreads/{threadId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/SupportMessage" },
+      "description": "Messages inside a user-to-admin WhatsApp support thread."
     }
   }
 }

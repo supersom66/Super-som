@@ -1,4 +1,4 @@
-import { useState, useEffect, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { Check, Sparkles, Sliders, User, MessageSquare } from 'lucide-react';
 import { CHAT_PERSONAS, type ChatPersonaId } from '../types/chat';
 

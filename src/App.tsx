@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
-import { Crown, Download, Menu, Plus, Settings } from 'lucide-react';
+import { Crown, Download, Globe, Menu, Plus, Settings } from 'lucide-react';
 import { AboutModal } from './components/AboutModal';
 import { AdminInboxStudio } from './components/AdminInboxStudio';
 import { CanvasPanel } from './components/CanvasPanel';
@@ -22,6 +22,7 @@ import { Sidebar } from './components/Sidebar';
 import { SubscriptionModal } from './components/SubscriptionModal';
 import { VideoMakerStudio } from './components/VideoMakerStudio';
 import { VoiceModeOverlay } from './components/VoiceModeOverlay';
+import { WhatsAppSupportChat } from './components/WhatsAppSupportChat';
 import { auth } from './firebase';
 import {
   adminConfirmPaymentOrder,
@@ -42,6 +43,12 @@ import {
   removeMessagesFromFirestore,
   saveUserLanguage,
 } from './lib/firestoreChats';
+import {
+  ensureSupportThreadByAdmin,
+  markThreadIncomingDelivered,
+  subscribeAllSupportThreadsAdmin,
+  subscribeUserSupportThread,
+} from './lib/firestoreSupport';
 import { speakWithFita, stopSpeaking } from './lib/speech';
 import {
   detectBrowserCountryCode,
@@ -49,8 +56,14 @@ import {
   normalizeCountryCode,
   resolveServerCountryCode,
 } from './lib/pricing';
+import { detectSongIntent } from './lib/songIntent';
+import { synthesizeMusicToWav } from './lib/musicSynth';
+import { renderSongCoverImageUrl } from './lib/songCover';
 import {
   OWNER_ADMIN_EMAIL,
+  SUPPORTED_LANGUAGES,
+  getLanguageAndGenderFromVoice,
+  resolveVoiceForLanguageAndGender,
   type BillingCycle,
   type ChatAttachment,
   type ChatImage,
@@ -64,6 +77,9 @@ import {
   type PaymentOrder,
   type PaymentSubmission,
   type PlanTier,
+  type SongTrackData,
+  type SongTrackScore,
+  type VoiceGender,
   type WorkspaceMode,
 } from './types/chat';
 
@@ -72,6 +88,7 @@ const STORAGE_KEY_VOICE_REPLY = 'fita_ai_voice_reply_v1';
 const STORAGE_KEY_COUNTRY = 'fita_ai_country_v1';
 const STORAGE_KEY_PERSONA = 'fita_ai_persona_v1';
 const STORAGE_KEY_VOICE_NAME = 'fita_ai_voice_name_v1';
+const STORAGE_KEY_VOICE_GENDER = 'supersom_voice_gender_v1';
 
 function makeId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -119,6 +136,8 @@ export default function App() {
   const [proEntitlementToken, setProEntitlementToken] = useState<string | null>(null);
   const [paymentOrders, setPaymentOrders] = useState<PaymentOrder[]>([]);
   const [adminOrders, setAdminOrders] = useState<PaymentOrder[]>([]);
+  const [supportUnreadCount, setSupportUnreadCount] = useState<number>(0);
+  const [activeSupportThreadId, setActiveSupportThreadId] = useState<string | null>(null);
   const [isSubscriptionOpen, setIsSubscriptionOpen] = useState(false);
   const [isPrivacyPolicyOpen, setIsPrivacyPolicyOpen] = useState(false);
   const [isAboutOpen, setIsAboutOpen] = useState(false);
@@ -172,15 +191,28 @@ export default function App() {
     }
     return 'universal';
   });
+  const [voiceGender, setVoiceGender] = useState<VoiceGender>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY_VOICE_GENDER);
+      if (saved === 'male' || saved === 'female') {
+        return saved;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return 'female';
+  });
   const [voiceName, setVoiceName] = useState<FitaVoiceName>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY_VOICE_NAME);
       if (
-        saved === 'Kore' ||
-        saved === 'Zephyr' ||
-        saved === 'Puck' ||
         saved === 'Charon' ||
-        saved === 'Fenrir'
+        saved === 'Aoede' ||
+        saved === 'Puck' ||
+        saved === 'Leda' ||
+        saved === 'Fenrir' ||
+        saved === 'Kore' ||
+        saved === 'Zephyr'
       ) {
         return saved;
       }
@@ -251,6 +283,8 @@ export default function App() {
         setProEntitlementToken(null);
         setPaymentOrders([]);
         setAdminOrders([]);
+        setSupportUnreadCount(0);
+        setActiveSupportThreadId(null);
         setIsSubscriptionOpen(false);
         setIsVoiceModeOpen(false);
         setUpgradeReason(null);
@@ -262,6 +296,30 @@ export default function App() {
   const isOwnerAdmin = Boolean(
     user?.emailVerified && user.email === OWNER_ADMIN_EMAIL
   );
+
+  useEffect(() => {
+    if (!authReady || !user) return;
+    if (isOwnerAdmin) {
+      return subscribeAllSupportThreadsAdmin((list) => {
+        const totalUnread = list.reduce(
+          (sum, t) => sum + (t.adminUnreadCount || 0),
+          0
+        );
+        setSupportUnreadCount(totalUnread);
+        for (const t of list) {
+          if (t.adminUnreadCount > 0) {
+            void markThreadIncomingDelivered(t.threadId, 'admin');
+          }
+        }
+      });
+    }
+    return subscribeUserSupportThread(user.uid, (thread) => {
+      setSupportUnreadCount(thread?.userUnreadCount || 0);
+      if (thread && thread.userUnreadCount > 0) {
+        void markThreadIncomingDelivered(thread.threadId, 'user');
+      }
+    });
+  }, [authReady, isOwnerAdmin, user]);
 
   useEffect(() => {
     if (!authReady || !user) return;
@@ -451,6 +509,14 @@ export default function App() {
   }, [voiceName]);
 
   useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_VOICE_GENDER, voiceGender);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [voiceGender]);
+
+  useEffect(() => {
     return () => {
       stopSpeaking();
     };
@@ -524,6 +590,25 @@ export default function App() {
   const handleSelectMode = useCallback((mode: WorkspaceMode) => {
     setWorkspaceMode(mode);
   }, []);
+
+  const handleOpenSupportFromAdmin = useCallback(
+    async (order?: PaymentOrder) => {
+      if (order?.ownerId && isOwnerAdmin) {
+        try {
+          const tid = await ensureSupportThreadByAdmin({
+            userId: order.ownerId,
+            userName: order.userName,
+            userEmail: order.userEmail,
+          });
+          setActiveSupportThreadId(tid);
+        } catch (err) {
+          console.error('Could not open buyer support thread:', err);
+        }
+      }
+      setWorkspaceMode('support');
+    },
+    [isOwnerAdmin]
+  );
 
   const handleChangeToolMode = useCallback((nextMode: ChatToolMode) => {
     setToolMode(nextMode);
@@ -678,12 +763,13 @@ export default function App() {
     (id: string, text: string) => {
       void speakWithFita(text, languagePreference, {
         voiceName,
+        voiceGender,
         onStart: () => setSpeakingMessageId(id),
         onEnd: () =>
           setSpeakingMessageId((curr) => (curr === id ? null : curr)),
       });
     },
-    [languagePreference, voiceName]
+    [languagePreference, voiceGender, voiceName]
   );
 
   const handleStop = useCallback(() => {
@@ -747,14 +833,35 @@ export default function App() {
 
   const handleChangeLanguage = useCallback(
     (lang: string) => {
+      handleStopSpeaking();
       setLanguagePreference(lang);
+      setVoiceName(resolveVoiceForLanguageAndGender(lang, voiceGender));
       if (user) {
         void saveUserLanguage(user.uid, lang).catch((err) =>
           console.error('Failed to update language preference:', err)
         );
       }
     },
-    [user]
+    [handleStopSpeaking, user, voiceGender]
+  );
+
+  const handleChangeVoiceGender = useCallback(
+    (gender: VoiceGender) => {
+      handleStopSpeaking();
+      setVoiceGender(gender);
+      setVoiceName(resolveVoiceForLanguageAndGender(languagePreference, gender));
+    },
+    [handleStopSpeaking, languagePreference]
+  );
+
+  const handleChangeVoice = useCallback(
+    (nextVoice: FitaVoiceName) => {
+      handleStopSpeaking();
+      setVoiceName(nextVoice);
+      const profile = getLanguageAndGenderFromVoice(nextVoice);
+      setVoiceGender(profile.gender);
+    },
+    [handleStopSpeaking]
   );
 
   const handleSignOut = useCallback(async () => {
@@ -833,6 +940,7 @@ export default function App() {
 
         let customInstructions: string | undefined;
         let userContext: string | undefined;
+        let safeSearchLevel: 'strict' | 'moderate' | 'off' = 'moderate';
         try {
           customInstructions =
             localStorage.getItem('supersom_custom_instructions_v1') ||
@@ -842,13 +950,30 @@ export default function App() {
             localStorage.getItem('supersom_user_context_v1') ||
             localStorage.getItem('pita_ai_user_context_v1') ||
             undefined;
+          const savedSettingsRaw = localStorage.getItem('supersom_ai_user_settings_v1');
+          if (savedSettingsRaw) {
+            const parsedSettings = JSON.parse(savedSettingsRaw) as { safeSearchLevel?: string };
+            if (
+              parsedSettings.safeSearchLevel === 'strict' ||
+              parsedSettings.safeSearchLevel === 'moderate' ||
+              parsedSettings.safeSearchLevel === 'off'
+            ) {
+              safeSearchLevel = parsedSettings.safeSearchLevel;
+            }
+          }
         } catch {
           // Ignore storage errors
         }
 
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (user) {
+          const idToken = await user.getIdToken();
+          headers.Authorization = `Bearer ${idToken}`;
+        }
+
         const response = await fetch('/api/chat', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           signal: controller.signal,
           body: JSON.stringify({
             messages: payloadMessages,
@@ -857,6 +982,7 @@ export default function App() {
               useWebSearch || effectiveToolMode === 'deep_research',
             persona,
             toolMode: effectiveToolMode,
+            safeSearchLevel,
             customInstructions,
             userContext,
           }),
@@ -1021,6 +1147,202 @@ export default function App() {
     [handleSpeakMessage, languagePreference, persona, toolMode, useWebSearch, user]
   );
 
+  const generateSongTrackResponse = useCallback(
+    async (
+      convId: string,
+      convTitle: string,
+      isNewConversation: boolean,
+      userMsgForSave: ChatMessage | null,
+      promptText: string,
+      mood: string,
+      assistantMsgId: string,
+      baseSeq: number,
+      initialSavePromise?: Promise<void> | null
+    ) => {
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      setIsStreaming(true);
+
+      const updateAssistantMessage = (
+        updater: (msg: ChatMessage) => ChatMessage
+      ) => {
+        setConversations((prev) =>
+          prev.map((conv) => {
+            if (conv.id !== convId) return conv;
+            return {
+              ...conv,
+              updatedAt: Date.now(),
+              messages: conv.messages.map((m) =>
+                m.id === assistantMsgId ? updater(m) : m
+              ),
+            };
+          })
+        );
+      };
+
+      try {
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (user) {
+          const idToken = await user.getIdToken();
+          headers.Authorization = `Bearer ${idToken}`;
+        }
+        const res = await fetch('/api/music/track', {
+          method: 'POST',
+          headers,
+          signal: controller.signal,
+          body: JSON.stringify({
+            prompt: promptText,
+            mood,
+            languagePreference,
+            voiceName,
+            voiceGender,
+          }),
+        });
+
+        const data = (await res.json()) as {
+          title?: string;
+          subtitle?: string;
+          mood?: string;
+          genre?: string;
+          language?: string;
+          durationSeconds?: number;
+          lyrics?: string;
+          coverSvg?: string;
+          score?: SongTrackScore;
+          vocalAudioBase64?: string | null;
+          voiceName?: string;
+          error?: string;
+        };
+
+        if (!res.ok || !data.lyrics || !data.score) {
+          throw new Error(data.error || 'Unable to generate your song track right now.');
+        }
+
+        const resolvedMood = data.mood || mood;
+        const targetDuration = Math.max(
+          140,
+          Math.min(180, Number(data.durationSeconds) || 166)
+        );
+
+        const [coverImageUrl, synthResult] = await Promise.all([
+          renderSongCoverImageUrl(data.coverSvg, resolvedMood),
+          synthesizeMusicToWav(
+            {
+              title: data.title || 'Super SOM Track',
+              genre: data.genre || resolvedMood,
+              scale: resolvedMood,
+              bpm: data.score.bpm,
+              instrumentLead: data.score.instrumentLead,
+              drumStyle: data.score.drumStyle,
+              lyrics: data.lyrics,
+              chords: data.score.chords,
+              melody: data.score.melody,
+              bassline: data.score.bassline,
+            },
+            targetDuration,
+            { vocalAudioBase64: data.vocalAudioBase64 }
+          ),
+        ]);
+
+        const songTrack: SongTrackData = {
+          status: 'ready',
+          title: data.title || 'Super SOM Original Track',
+          subtitle: data.subtitle,
+          mood: resolvedMood,
+          genre: data.genre,
+          language: data.language,
+          lyrics: data.lyrics,
+          coverImageUrl,
+          audioUrl: synthResult.url,
+          audioMimeType: 'audio/wav',
+          durationSeconds: Math.round(synthResult.durationSeconds || targetDuration),
+          voiceName: data.voiceName || voiceName,
+          score: data.score,
+        };
+
+        const introText = `Here is your ${resolvedMood.toLowerCase()} song **${songTrack.title}**.`;
+
+        updateAssistantMessage((m) => ({
+          ...m,
+          text: introText,
+          songTrack,
+          isError: false,
+        }));
+
+        if (initialSavePromise) {
+          await initialSavePromise.catch(() => undefined);
+        }
+
+        if (user) {
+          const toPersist: Array<{ msg: ChatMessage; seq: number }> = [];
+          if (!initialSavePromise && userMsgForSave) {
+            toPersist.push({ msg: userMsgForSave, seq: baseSeq });
+          }
+          toPersist.push({
+            msg: {
+              id: assistantMsgId,
+              role: 'model',
+              text: introText,
+              createdAt: Date.now(),
+              songTrack,
+              isError: false,
+            },
+            seq: userMsgForSave ? baseSeq + 1 : baseSeq,
+          });
+          void persistConversationMessages(
+            user.uid,
+            convId,
+            convTitle,
+            initialSavePromise ? false : isNewConversation,
+            toPersist
+          ).catch((saveErr) =>
+            console.error('Failed to persist song track:', saveErr)
+          );
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          updateAssistantMessage((m) => ({
+            ...m,
+            text: 'Song generation stopped.',
+            songTrack: undefined,
+            isError: false,
+          }));
+          return;
+        }
+        const message =
+          err instanceof Error
+            ? err.message
+            : 'Unable to generate your song track right now.';
+        updateAssistantMessage((m) => ({
+          ...m,
+          text: message,
+          songTrack: undefined,
+          isError: true,
+        }));
+      } finally {
+        abortControllerRef.current = null;
+        setIsStreaming(false);
+      }
+    },
+    [languagePreference, user, voiceGender, voiceName]
+  );
+
+  const handleUpdateSongTrack = useCallback(
+    (messageId: string, patch: Partial<SongTrackData>) => {
+      setConversations((prev) =>
+        prev.map((conv) => ({
+          ...conv,
+          messages: conv.messages.map((m) =>
+            m.id === messageId && m.songTrack
+              ? { ...m, songTrack: { ...m.songTrack, ...patch } }
+              : m
+          ),
+        }))
+      );
+    },
+    []
+  );
+
   const handleSend = useCallback(
     async (
       text: string,
@@ -1054,6 +1376,11 @@ export default function App() {
       );
 
       const now = Date.now();
+      const songIntent =
+        !image && !options?.attachment && activeTool === 'none'
+          ? detectSongIntent(text)
+          : { isSongRequest: false, mood: 'Emotional', topic: '' };
+
       const userMsg: ChatMessage = {
         id: makeId(),
         role: 'user',
@@ -1068,6 +1395,17 @@ export default function App() {
         role: 'model',
         text: '',
         createdAt: now + 1,
+        ...(songIntent.isSongRequest
+          ? {
+              songTrack: {
+                status: 'generating' as const,
+                title: buildTitle(text),
+                mood: songIntent.mood,
+                lyrics: '',
+                durationSeconds: 166,
+              },
+            }
+          : {}),
       };
 
       const targetExistingConv = options?.forceNewChat ? null : activeConversation;
@@ -1118,6 +1456,21 @@ export default function App() {
         console.error('Failed to persist user message:', err);
       });
 
+      if (songIntent.isSongRequest) {
+        await generateSongTrackResponse(
+          targetConvId,
+          targetTitle,
+          isNewConversation,
+          userMsg,
+          text,
+          songIntent.mood,
+          assistantMsg.id,
+          baseSeq,
+          initialSavePromise
+        );
+        return;
+      }
+
       const shouldAutoSpeak = voiceReplyEnabled || Boolean(options?.fromVoice);
       await streamResponse(
         targetConvId,
@@ -1136,6 +1489,7 @@ export default function App() {
       activeConversation,
       dailyMessageCount,
       dailyMessageDate,
+      generateSongTrackResponse,
       handleStopSpeaking,
       isStreaming,
       streamResponse,
@@ -1151,15 +1505,36 @@ export default function App() {
     const msgs = activeConversation.messages;
     if (msgs.length === 0) return;
 
-    const lastIsModel = msgs[msgs.length - 1]?.role === 'model';
+    const lastMsg = msgs[msgs.length - 1];
+    const lastIsModel = lastMsg?.role === 'model';
     const baseMessages = lastIsModel ? msgs.slice(0, -1) : msgs;
     if (baseMessages.length === 0) return;
+
+    const lastUserMsg = [...baseMessages].reverse().find((m) => m.role === 'user');
+    const songIntent =
+      lastUserMsg && !lastUserMsg.image && !lastUserMsg.attachment
+        ? detectSongIntent(lastUserMsg.text)
+        : { isSongRequest: false, mood: 'Emotional', topic: '' };
+    const shouldRegenerateSong =
+      Boolean(lastUserMsg) &&
+      (songIntent.isSongRequest || Boolean(lastIsModel && lastMsg?.songTrack));
 
     const assistantMsg: ChatMessage = {
       id: makeId(),
       role: 'model',
       text: '',
       createdAt: Date.now(),
+      ...(shouldRegenerateSong && lastUserMsg
+        ? {
+            songTrack: {
+              status: 'generating' as const,
+              title: buildTitle(lastUserMsg.text),
+              mood: songIntent.mood,
+              lyrics: '',
+              durationSeconds: 166,
+            },
+          }
+        : {}),
     };
 
     setConversations((prev) =>
@@ -1174,10 +1549,24 @@ export default function App() {
       )
     );
 
-    if (lastIsModel && msgs[msgs.length - 1]?.id) {
+    if (lastIsModel && lastMsg?.id) {
       void removeMessagesFromFirestore(user.uid, activeConversation.id, [
-        msgs[msgs.length - 1].id,
+        lastMsg.id,
       ]).catch((err) => console.error('Failed to remove replaced reply:', err));
+    }
+
+    if (shouldRegenerateSong && lastUserMsg) {
+      await generateSongTrackResponse(
+        activeConversation.id,
+        activeConversation.title,
+        false,
+        null,
+        lastUserMsg.text,
+        songIntent.mood,
+        assistantMsg.id,
+        baseMessages.length
+      );
+      return;
     }
 
     await streamResponse(
@@ -1192,6 +1581,7 @@ export default function App() {
     );
   }, [
     activeConversation,
+    generateSongTrackResponse,
     handleStopSpeaking,
     isStreaming,
     streamResponse,
@@ -1222,12 +1612,18 @@ export default function App() {
         .slice(idx)
         .map((m) => m.id);
 
+      const songIntent =
+        !original.image && !original.attachment
+          ? detectSongIntent(newText)
+          : { isSongRequest: false, mood: 'Emotional', topic: '' };
+
       const now = Date.now();
       const editedUserMsg: ChatMessage = {
         id: makeId(),
         role: 'user',
         text: newText,
         image: original.image ?? null,
+        attachment: original.attachment ?? null,
         createdAt: now,
       };
       const assistantMsg: ChatMessage = {
@@ -1235,6 +1631,17 @@ export default function App() {
         role: 'model',
         text: '',
         createdAt: now + 1,
+        ...(songIntent.isSongRequest
+          ? {
+              songTrack: {
+                status: 'generating' as const,
+                title: buildTitle(newText),
+                mood: songIntent.mood,
+                lyrics: '',
+                durationSeconds: 166,
+              },
+            }
+          : {}),
       };
       const nextHistory = [...prefix, editedUserMsg];
 
@@ -1271,6 +1678,21 @@ export default function App() {
         console.error('Failed to persist edited user message:', err);
       });
 
+      if (songIntent.isSongRequest) {
+        await generateSongTrackResponse(
+          activeConversation.id,
+          activeConversation.title,
+          false,
+          editedUserMsg,
+          newText,
+          songIntent.mood,
+          assistantMsg.id,
+          prefix.length,
+          initialSavePromise
+        );
+        return;
+      }
+
       await streamResponse(
         activeConversation.id,
         activeConversation.title,
@@ -1287,6 +1709,7 @@ export default function App() {
       activeConversation,
       dailyMessageCount,
       dailyMessageDate,
+      generateSongTrackResponse,
       handleStopSpeaking,
       isStreaming,
       streamResponse,
@@ -1509,13 +1932,15 @@ export default function App() {
                   ? 'Finances'
                   : workspaceMode === 'admin_inbox'
                     ? 'Admin Inbox'
-                    : workspaceMode === 'explore'
-                      ? 'Explore'
-                      : workspaceMode === 'video'
-                        ? 'Video Maker'
-                        : workspaceMode === 'music'
-                          ? 'Music Maker'
-                          : activeConversation?.title ?? null;
+                    : workspaceMode === 'support'
+                      ? 'Admin Support Chat'
+                      : workspaceMode === 'explore'
+                        ? 'Explore'
+                        : workspaceMode === 'video'
+                          ? 'Video Maker'
+                          : workspaceMode === 'music'
+                            ? 'Music Maker'
+                            : activeConversation?.title ?? null;
 
   const lastUserMessageText =
     [...(activeConversation?.messages ?? [])]
@@ -1534,6 +1959,8 @@ export default function App() {
         activeId={activeId}
         isOpen={sidebarOpen}
         languagePreference={languagePreference}
+        voiceGender={voiceGender}
+        voiceName={voiceName}
         workspaceMode={workspaceMode}
         plan={userPlan}
         billingCycle={billingCycle}
@@ -1541,12 +1968,14 @@ export default function App() {
         dailyCodeCount={effectiveDailyCodeCount}
         isOwnerAdmin={isOwnerAdmin}
         pendingOrdersCount={adminOrders.filter((o) => o.status === 'pending').length}
+        supportUnreadCount={supportUnreadCount}
         onSelectMode={handleSelectMode}
         onOpenSubscription={handleOpenSubscription}
         onSelectConversation={handleSelectConversation}
         onNewChat={handleNewChat}
         onDeleteConversation={handleDeleteConversation}
         onChangeLanguage={handleChangeLanguage}
+        onChangeVoiceGender={handleChangeVoiceGender}
         onSignOut={handleSignOut}
         onOpenPrivacyPolicy={() => setIsPrivacyPolicyOpen(true)}
         onOpenAbout={() => setIsAboutOpen(true)}
@@ -1555,14 +1984,14 @@ export default function App() {
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-indigo-400/15 bg-[#060918]/85 px-3 backdrop-blur-md sm:px-4">
-          <div className="flex min-w-0 items-center gap-2.5">
+        <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-indigo-400/15 bg-[#060918]/85 px-2.5 backdrop-blur-md sm:px-4">
+          <div className="flex min-w-0 items-center gap-2">
             {!sidebarOpen && (
               <button
                 type="button"
                 onClick={() => setSidebarOpen(true)}
                 aria-label="Open sidebar"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-xl text-slate-300 transition-colors hover:bg-indigo-500/15 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-slate-300 transition-colors hover:bg-indigo-500/15 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
               >
                 <Menu className="h-4 w-4" />
               </button>
@@ -1581,10 +2010,10 @@ export default function App() {
               </span>
               {headerContextTitle && (
                 <>
-                  <span className="hidden text-slate-600 sm:inline" aria-hidden="true">
+                  <span className="hidden text-slate-600 lg:inline" aria-hidden="true">
                     ·
                   </span>
-                  <span className="hidden max-w-[160px] truncate text-xs text-slate-300 sm:inline sm:max-w-xs">
+                  <span className="hidden max-w-[140px] truncate text-xs text-slate-300 lg:inline xl:max-w-xs">
                     {headerContextTitle}
                   </span>
                 </>
@@ -1592,7 +2021,64 @@ export default function App() {
             </button>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
+            {/* Top Language Dropdown (All 29 Languages + Auto-detect) */}
+            <div className="hidden h-8 items-center gap-1.5 rounded-xl border border-indigo-400/20 bg-[#0E1535] px-2 sm:flex">
+              <Globe className="h-3.5 w-3.5 shrink-0 text-indigo-300" />
+              <select
+                aria-label="Top language selector"
+                value={languagePreference}
+                onChange={(e) => handleChangeLanguage(e.target.value)}
+                className="h-7 max-w-[128px] cursor-pointer bg-transparent text-xs font-medium text-slate-100 focus:outline-none md:max-w-[155px]"
+              >
+                {SUPPORTED_LANGUAGES.map((lang) => (
+                  <option
+                    key={lang.label}
+                    value={lang.label}
+                    className="bg-[#0A0F27] text-slate-100"
+                  >
+                    {lang.label === 'Auto-detect'
+                      ? 'Auto-detect'
+                      : `${lang.label} (${lang.nativeName})`}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Top Voice Male / Female Toggle */}
+            <div
+              className="hidden h-8 items-center rounded-xl border border-indigo-400/20 bg-[#0E1535] p-0.5 sm:inline-flex shrink-0"
+              role="group"
+              aria-label="Voice gender"
+            >
+              <button
+                type="button"
+                onClick={() => handleChangeVoiceGender('male')}
+                aria-pressed={voiceGender === 'male'}
+                title={`Male voice for ${languagePreference}`}
+                className={`h-7 rounded-lg px-2 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  voiceGender === 'male'
+                    ? 'bg-sky-600 text-white shadow-xs'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Male
+              </button>
+              <button
+                type="button"
+                onClick={() => handleChangeVoiceGender('female')}
+                aria-pressed={voiceGender === 'female'}
+                title={`Female voice for ${languagePreference}`}
+                className={`h-7 rounded-lg px-2 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  voiceGender === 'female'
+                    ? 'bg-violet-600 text-white shadow-xs'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Female
+              </button>
+            </div>
+
             {workspaceMode === 'chat' &&
               activeConversation &&
               activeConversation.messages.length > 0 && (
@@ -1601,7 +2087,7 @@ export default function App() {
                   onClick={handleExportChat}
                   aria-label="Export conversation as Markdown"
                   title="Export chat (.md)"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-indigo-400/20 bg-[#0E1535] text-slate-300 transition-colors hover:border-indigo-400/45 hover:text-white"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-indigo-400/20 bg-[#0E1535] text-slate-300 transition-colors hover:border-indigo-400/45 hover:text-white"
                 >
                   <Download className="h-3.5 w-3.5" />
                 </button>
@@ -1615,7 +2101,7 @@ export default function App() {
               className="inline-flex h-8 items-center justify-center gap-1.5 rounded-xl border border-indigo-400/25 bg-[#0E1535] px-2.5 text-xs font-medium text-slate-100 transition-colors hover:border-indigo-400/45 hover:bg-[#151F4B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 whitespace-nowrap shrink-0"
             >
               <Plus className="h-3.5 w-3.5 shrink-0" />
-              <span className="hidden sm:inline">New</span>
+              <span className="hidden md:inline">New</span>
             </button>
 
             {/* Subscription / Upgrade Pro Button (Small, Right Side Only) */}
@@ -1634,18 +2120,64 @@ export default function App() {
                 {userPlan === 'pro' ? 'Pro' : 'Upgrade Pro'}
               </span>
             </button>
-
-            <button
-              type="button"
-              onClick={() => setIsSettingsOpen(true)}
-              aria-label="Settings"
-              title="Settings"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-indigo-400/20 bg-[#0E1535] text-slate-300 transition-colors hover:border-indigo-400/45 hover:text-white"
-            >
-              <Settings className="h-3.5 w-3.5" />
-            </button>
           </div>
         </header>
+
+        {/* Mobile Top Language & Voice Strip (keeps header clean so Super SOM is never cut) */}
+        <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-indigo-400/15 bg-[#070B1E]/90 px-2.5 sm:hidden">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded-xl border border-indigo-400/20 bg-[#0E1535] px-2 h-8">
+            <Globe className="h-3.5 w-3.5 shrink-0 text-indigo-300" />
+            <select
+              aria-label="Mobile top language selector"
+              value={languagePreference}
+              onChange={(e) => handleChangeLanguage(e.target.value)}
+              className="h-7 w-full min-w-0 cursor-pointer bg-transparent text-xs font-medium text-slate-100 focus:outline-none"
+            >
+              {SUPPORTED_LANGUAGES.map((lang) => (
+                <option
+                  key={lang.label}
+                  value={lang.label}
+                  className="bg-[#0A0F27] text-slate-100"
+                >
+                  {lang.label === 'Auto-detect'
+                    ? 'Auto-detect'
+                    : `${lang.label} (${lang.nativeName})`}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div
+            className="inline-flex h-8 shrink-0 items-center rounded-xl border border-indigo-400/20 bg-[#0E1535] p-0.5"
+            role="group"
+            aria-label="Mobile voice gender"
+          >
+            <button
+              type="button"
+              onClick={() => handleChangeVoiceGender('male')}
+              aria-pressed={voiceGender === 'male'}
+              className={`h-7 rounded-lg px-2.5 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                voiceGender === 'male'
+                  ? 'bg-sky-600 text-white'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Male
+            </button>
+            <button
+              type="button"
+              onClick={() => handleChangeVoiceGender('female')}
+              aria-pressed={voiceGender === 'female'}
+              className={`h-7 rounded-lg px-2.5 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                voiceGender === 'female'
+                  ? 'bg-violet-600 text-white'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Female
+            </button>
+          </div>
+        </div>
 
         {workspaceMode === 'history' ? (
           <ChatHistoryStudio
@@ -1718,9 +2250,20 @@ export default function App() {
           <AdminInboxStudio
             isOwnerAdmin={isOwnerAdmin}
             adminOrders={adminOrders}
+            supportUnreadCount={supportUnreadCount}
             onRefreshOrders={handleRefreshAdminOrders}
             onAdminConfirmOrder={handleAdminConfirmOrder}
             onAdminRejectOrder={handleAdminRejectOrder}
+            onOpenSupportChat={(order) => void handleOpenSupportFromAdmin(order)}
+          />
+        ) : workspaceMode === 'support' ? (
+          <WhatsAppSupportChat
+            user={user}
+            isOwnerAdmin={isOwnerAdmin}
+            initialThreadId={activeSupportThreadId}
+            onBackToStudio={
+              isOwnerAdmin ? () => handleSelectMode('admin_inbox') : undefined
+            }
           />
         ) : workspaceMode === 'explore' ? (
           <ExploreStudio
@@ -1740,8 +2283,12 @@ export default function App() {
         ) : workspaceMode === 'music' ? (
           <MusicMakerStudio
             languagePreference={languagePreference}
+            voiceGender={voiceGender}
+            voiceName={voiceName}
             plan={userPlan}
             proEntitlementToken={proEntitlementToken}
+            onChangeLanguage={handleChangeLanguage}
+            onChangeVoiceGender={handleChangeVoiceGender}
             onOpenSubscription={handleOpenSubscription}
           />
         ) : (
@@ -1764,6 +2311,7 @@ export default function App() {
                   onStopSpeaking={handleStopSpeaking}
                   onSelectStarter={(prompt) => handleSend(prompt, null)}
                   onEditMessage={handleEditMessage}
+                  onUpdateSongTrack={handleUpdateSongTrack}
                   onRegenerate={handleRegenerate}
                 />
 
@@ -1772,8 +2320,12 @@ export default function App() {
                   useWebSearch={useWebSearch}
                   voiceReplyEnabled={voiceReplyEnabled}
                   languagePreference={languagePreference}
+                  voiceGender={voiceGender}
+                  voiceName={voiceName}
                   persona={persona}
                   toolMode={toolMode}
+                  onChangeLanguage={handleChangeLanguage}
+                  onChangeVoiceGender={handleChangeVoiceGender}
                   onChangePersona={setPersona}
                   onChangeToolMode={handleChangeToolMode}
                   onOpenVoiceMode={() => setIsVoiceModeOpen(true)}
@@ -1811,10 +2363,13 @@ export default function App() {
         isStreaming={isStreaming}
         isSpeaking={speakingMessageId !== null}
         languagePreference={languagePreference}
+        voiceGender={voiceGender}
         voiceName={voiceName}
         lastUserText={lastUserMessageText}
         lastAssistantText={lastAssistantMessageText}
-        onChangeVoice={setVoiceName}
+        onChangeLanguage={handleChangeLanguage}
+        onChangeVoiceGender={handleChangeVoiceGender}
+        onChangeVoice={handleChangeVoice}
         onSubmitTranscript={(text) =>
           handleSend(text, null, { fromVoice: true })
         }
@@ -1867,8 +2422,16 @@ export default function App() {
         user={user}
         plan={userPlan}
         voiceName={voiceName}
-        onChangeVoice={setVoiceName}
+        voiceGender={voiceGender}
+        voiceReplyEnabled={voiceReplyEnabled}
+        onChangeVoice={handleChangeVoice}
+        onChangeVoiceGender={handleChangeVoiceGender}
+        onToggleVoiceReply={(enabled) => {
+          setVoiceReplyEnabled(enabled);
+          if (!enabled) handleStopSpeaking();
+        }}
         languagePreference={languagePreference}
+        onChangeLanguage={handleChangeLanguage}
         onOpenSubscription={() => {
           setIsSettingsOpen(false);
           handleOpenSubscription();

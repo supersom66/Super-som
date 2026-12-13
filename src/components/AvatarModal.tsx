@@ -8,6 +8,7 @@ import {
   UserCircle2,
   X,
 } from 'lucide-react';
+import { auth } from '../firebase';
 import { svgToPngDataUrl } from '../lib/imageRenderer';
 import type { ChatImage } from '../types/chat';
 
@@ -56,9 +57,14 @@ export function AvatarModal({
 
     try {
       const fullPrompt = `Centered square profile avatar portrait: ${prompt.trim()}`;
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (auth.currentUser) {
+        const idToken = await auth.currentUser.getIdToken();
+        headers.Authorization = `Bearer ${idToken}`;
+      }
       const res = await fetch('/api/image/create', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           prompt: fullPrompt,
           style: selectedStyle,

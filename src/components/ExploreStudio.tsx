@@ -5,10 +5,7 @@ import {
   Image as ImageIcon,
   Mic,
   Music,
-  Sparkles,
   Brain,
-  GraduationCap,
-  PenTool,
 } from 'lucide-react';
 import type { WorkspaceMode } from '../types/chat';
 

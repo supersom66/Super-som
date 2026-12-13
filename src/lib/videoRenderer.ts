@@ -285,7 +285,7 @@ export async function renderVideoFromPlan(options: {
       ctx.save();
       ctx.fillStyle = 'rgba(248, 250, 252, 0.72)';
       ctx.font = `600 ${aspectRatio === '9:16' ? 20 : 18}px "Outfit", sans-serif`;
-      ctx.fillText('P I T A   S T U D I O', width * 0.06, height * 0.08);
+      ctx.fillText('S U P E R   S O M', width * 0.06, height * 0.08);
 
       // Scene heading + caption
       ctx.globalAlpha = Math.max(0.15, Math.min(1, sceneAlpha));

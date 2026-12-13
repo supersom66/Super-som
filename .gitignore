@@ -6,6 +6,5 @@ coverage/
 *.log
 .env*
 !.env.example
-
-# Local Netlify folder
-.netlify
+.supersom-payment-proofs/
+.supersom-support-media/

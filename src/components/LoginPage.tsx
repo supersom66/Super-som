@@ -47,9 +47,6 @@ export function LoginPage() {
           <h1 className="mt-2 font-display text-3xl font-semibold tracking-tight text-white text-balance">
             Sign in to Super SOM
           </h1>
-          <p className="mt-1.5 text-xs font-medium tracking-wide text-indigo-200/90">
-            Saad Osman Mughal ka apna AI dost
-          </p>
           <p className="mt-3 text-sm leading-relaxed text-slate-300">
             Your all-in-one AI companion — sign in with Gmail for live voice
             chat, coding help, image, video &amp; music studios.

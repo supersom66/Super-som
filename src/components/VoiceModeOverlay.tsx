@@ -7,11 +7,14 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
+import { auth } from '../firebase';
 import { FitaOrb } from './FitaOrb';
 import {
   FITA_VOICES,
   SUPPORTED_LANGUAGES,
+  getLanguageVoiceLabel,
   type FitaVoiceName,
+  type VoiceGender,
 } from '../types/chat';
 
 interface VoiceModeOverlayProps {
@@ -19,9 +22,12 @@ interface VoiceModeOverlayProps {
   isStreaming: boolean;
   isSpeaking: boolean;
   languagePreference: string;
+  voiceGender: VoiceGender;
   voiceName: FitaVoiceName;
   lastUserText: string;
   lastAssistantText: string;
+  onChangeLanguage: (language: string) => void;
+  onChangeVoiceGender: (gender: VoiceGender) => void;
   onChangeVoice: (voice: FitaVoiceName) => void;
   onSubmitTranscript: (text: string) => Promise<void>;
   onStopSpeaking: () => void;
@@ -62,9 +68,12 @@ export function VoiceModeOverlay({
   isStreaming,
   isSpeaking,
   languagePreference,
+  voiceGender,
   voiceName,
   lastUserText,
   lastAssistantText,
+  onChangeLanguage,
+  onChangeVoiceGender,
   onChangeVoice,
   onSubmitTranscript,
   onStopSpeaking,
@@ -210,9 +219,14 @@ export function VoiceModeOverlay({
         setIsTranscribing(true);
         try {
           const audioBase64 = await blobToBase64(blob);
+          const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+          if (auth.currentUser) {
+            const idToken = await auth.currentUser.getIdToken();
+            headers.Authorization = `Bearer ${idToken}`;
+          }
           const res = await fetch('/api/transcribe', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers,
             body: JSON.stringify({
               audioBase64,
               mimeType: recordedType,
@@ -241,7 +255,9 @@ export function VoiceModeOverlay({
       recorder.start();
       setIsRecording(true);
     } catch {
-      setError('Microphone access was denied or unavailable.');
+      setError(
+        'Microphone access was denied. Click the lock/settings icon in your browser address bar -> Microphone -> Allow, then tap the mic again.'
+      );
     }
   }, [
     isRecording,
@@ -308,23 +324,66 @@ export function VoiceModeOverlay({
       aria-modal="true"
       aria-label="Super SOM Voice Mode"
     >
-      <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
+      <div className="mx-auto flex w-full max-w-3xl flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           <span className="font-display text-sm font-bold tracking-[0.08em] text-white whitespace-nowrap">
             SUPER SOM VOICE
           </span>
-          <span className="text-slate-600" aria-hidden="true">
-            ·
-          </span>
+
+          <select
+            aria-label="Select language"
+            value={languagePreference}
+            onChange={(e) => onChangeLanguage(e.target.value)}
+            className="h-9 max-w-[175px] rounded-xl border border-indigo-400/25 bg-[#0D132E] px-2.5 text-xs font-medium text-slate-100 focus:border-indigo-400/60 focus:outline-none"
+          >
+            {SUPPORTED_LANGUAGES.map((lang) => (
+              <option key={lang.label} value={lang.label}>
+                {lang.label === 'Auto-detect'
+                  ? 'Auto-detect (All)'
+                  : `${lang.label} — ${lang.nativeName}`}
+              </option>
+            ))}
+          </select>
+
+          <div className="inline-flex rounded-xl border border-indigo-400/20 bg-[#0D132E] p-0.5">
+            <button
+              type="button"
+              onClick={() => onChangeVoiceGender('male')}
+              aria-pressed={voiceGender === 'male'}
+              className={`h-8 rounded-lg px-2.5 text-xs font-semibold transition-colors ${
+                voiceGender === 'male'
+                  ? 'bg-sky-600 text-white'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Male
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeVoiceGender('female')}
+              aria-pressed={voiceGender === 'female'}
+              className={`h-8 rounded-lg px-2.5 text-xs font-semibold transition-colors ${
+                voiceGender === 'female'
+                  ? 'bg-violet-600 text-white'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Female
+            </button>
+          </div>
+
           <select
             aria-label="Select voice"
             value={voiceName}
             onChange={(e) => onChangeVoice(e.target.value as FitaVoiceName)}
-            className="h-9 rounded-xl border border-indigo-400/25 bg-[#0D132E] px-3 text-xs font-medium text-slate-100 focus:border-indigo-400/60 focus:outline-none"
+            className="h-9 rounded-xl border border-indigo-400/25 bg-[#0D132E] px-2.5 text-xs font-medium text-slate-100 focus:border-indigo-400/60 focus:outline-none"
           >
-            {FITA_VOICES.map((v) => (
+            <option value={voiceName}>
+              {getLanguageVoiceLabel(languagePreference, voiceGender)} — {voiceName}
+            </option>
+            {FITA_VOICES.filter((v) => v.name !== voiceName).map((v) => (
               <option key={v.name} value={v.name}>
-                {v.name} — {v.tone}
+                {v.label}
               </option>
             ))}
           </select>

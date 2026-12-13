@@ -1,16 +1,31 @@
 {
   "name": "Super SOM — Super Saad Osman Mughal",
   "short_name": "Super SOM",
-  "description": "Super SOM (Super Saad Osman Mughal, made by Saad Osman Mughal) is an all-in-one multilingual AI assistant.",
+  "description": "Super SOM (Super Saad Osman Mughal, made by Saad Osman Mughal) is an all-in-one multilingual AI assistant for chat, live voice, coding, HD images, video, and music.",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
+  "orientation": "portrait-primary",
   "background_color": "#060918",
   "theme_color": "#6366f1",
+  "categories": ["productivity", "utilities", "ai"],
   "icons": [
     {
       "src": "/favicon.ico",
       "sizes": "64x64 32x32 24x24 16x16",
       "type": "image/x-icon"
+    },
+    {
+      "src": "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=192&h=192&fit=crop",
+      "sizes": "192x192",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=512&h=512&fit=crop",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
     }
   ]
 }
